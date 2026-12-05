@@ -1,0 +1,129 @@
+# 分阶段发布手册（npm + GitHub + Catalog）
+
+本文件把「发布」拆成可单独审批、可单独回滚的阶段。当前只完成了**阶段 0（预检）**；
+阶段 1 是唯一会写入 registry 的一步，需要你明确批准。
+
+- 仓库：<https://github.com/MEALSEA/prompt-enhance>
+- 发布名：`@mealsea/dsh-prompt-enhance`
+- 版本：`1.0.0`（npm 版本号一旦发布不可复用）
+- Catalog：`awesome-dsh-plugin/awesome-dsh-plugin` PR #21280（已开，无需因 npm 发布而改动，见阶段 4）
+
+---
+
+## 0. 预检（已通过，本地，无副作用）
+
+```bash
+node scripts/publish.mjs check
+```
+
+它做四件事并逐条断言：
+
+1. 生成 `.pkg/`（仓库清单仍是 `@local/prompt-enhance` + `private`，供本地路径安装）；
+2. `npm pack` 出 `dist/mealsea-dsh-prompt-enhance-1.0.0.tgz`；
+3. 校验：包名/版本/`private` 已移除/`publishConfig.access=public`/`dsh.bundle.patch`/`exports` 完整；
+4. **把 `cordis.patch.yml` 里的 `@local/prompt-enhance` 改写为 `@mealsea/dsh-prompt-enhance`**——
+   否则从 registry 安装后插件树无法解析到该模块（这是本地路径安装与 npm 安装最容易踩的差异）。
+
+同时做密钥/本机路径扫描（`npm_`、`ghp_`、`sk-`、私钥块、`C:\Users\`、`D:\<目录>\`）。
+
+本次结果：`15 files`、`114807 bytes`、`sha256=95b9a63520f07be17af5792e1215fad8d20b22466a8aaf343062f0b94a7107c2`。
+
+**审批点 A**：确认包名、版本、README（英文版作为 npm 首页）、LICENSE 与上述文件清单。
+
+---
+
+## 1. 发布到 npm（唯一不可逆步骤）
+
+前置条件（二选一）：
+
+- `.npmrc` 里的 token 在 `npm token list --json` 中显示 `"bypass_2fa": true`；或
+- 你提供一次 TOTP 验证码（30 秒有效），用 `--otp` 传入。
+
+```bash
+node scripts/publish.mjs publish            # 或：node scripts/publish.mjs publish --otp=123456
+```
+
+成功输出：`published @mealsea/dsh-prompt-enhance@1.0.0`。
+
+**审批点 B**：执行前由你确认「token 已具备 2FA 绕过」或「提供 OTP」。
+
+---
+
+## 2. 校验 registry 制品（只读）
+
+```bash
+node scripts/publish.mjs verify
+```
+
+断言链：
+
+1. `npm view @mealsea/dsh-prompt-enhance version` = `1.0.0`；
+2. 下载 `dist.tarball`，重算 `sha512` 与 `dist.integrity` 一致（防止镜像/传输损坏）；
+3. 解包到 `dist/verify/`，确认 `package.json` 的 name/version；
+4. 确认发布出去的 `cordis.patch.yml` 命名的是 `@mealsea/dsh-prompt-enhance`。
+
+任一条失败 → 走阶段 6 的「72 小时内 unpublish」。
+
+---
+
+## 3. 文档与仓库同步（有副作用，仅本仓库）
+
+- `README.md` / `README.en.md` 的安装段新增一行：
+  `dsh plugin add @mealsea/dsh-prompt-enhance@1.0.0`（或 `npm i -g` 后本地路径安装）；
+- `CHANGELOG.md` 的 `1.0.0` 条目追加「Published to npm」；
+- `docs/DETAIL.md` 安装章节补 npm 方式；
+- `package.json` 的 `repository`/`homepage` 保持不变（仓库清单不指向 npm 名）。
+
+命令：
+
+```bash
+git add -A && git commit -m "docs: install from npm" && git push
+```
+
+**审批点 C**：确认文案后再推送（推送会触发 CI）。
+
+---
+
+## 4. Catalog 联动（预期零改动）
+
+catalog 规则明确写着「**不要**在条目里写 `npm:`，npm 映射由 registry 采集」，
+因此 PR #21280 保持原样；其 `probe-npm.mjs` 在下一轮探测时自动把
+`https://github.com/MEALSEA/prompt-enhance` 映射到 `@mealsea/dsh-prompt-enhance`，
+市场卡片会从「Release tarball 安装」升级为「npm 安装」。
+
+需要人工确认的只有一件事：PR 的 `check` 作业转绿（仓库需创建满 1 天，该检查会自行重跑）。
+
+---
+
+## 5. GitHub Release 说明（可选）
+
+```bash
+gh release edit v1.0.0 --notes-file dist/RELEASE_NOTES.md
+```
+
+在说明里追加 npm 安装行与 `dist.integrity` 里的 hash，便于用户校验。
+
+---
+
+## 6. 回滚矩阵
+
+| 阶段 | 失败/需要撤回时 |
+| --- | --- |
+| 阶段 1 发布失败 | 无副作用；`.pkg/` 与 `dist/*.tgz` 保留，可直接重试 |
+| 阶段 2 制品校验失败 | `npm unpublish @mealsea/dsh-prompt-enhance@1.0.0 --force`（**72 小时内**）；超时则 `npm deprecate` 并升 `1.0.1` |
+| 阶段 3 文档有误 | `git revert` + push；npm 包已发布不受影响 |
+| 阶段 4 catalog 条目错误 | 编辑 PR 的 `data/plugins/MEALSEA__prompt-enhance.yml` |
+| 阶段 5 Release 说明错误 | `gh release edit` 覆盖 |
+
+---
+
+## 审批清单（请逐项确认）
+
+1. 包名 `@mealsea/dsh-prompt-enhance`、版本 `1.0.0` 是否可以发布；
+2. npm 首页使用 `README.en.md` 是否可以；
+3. `cordis.patch.yml` 在 npm 制品中改写为公共包名——是否同意（本地安装仍用 `@local/prompt-enhance`）；
+4. 阶段 1 的执行方式：先配 Bypass 2FA，还是本次用 OTP；
+5. 阶段 3 的 README 安装文案是否先给我看；
+6. 是否需要我把阶段 1→2 合并成「一次执行、失败即停」的脚本调用。
+
+批准后我只执行阶段 1 与阶段 2，其余阶段等你逐段点头。
