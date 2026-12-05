@@ -44,7 +44,7 @@ Composer tool row:  [+] [permissions] [Sparkles Improve prompt]        [model v]
 
 ## Install
 
-1. Grab the prebuilt `prompt-enhance-*.tgz` from the [latest release](https://github.com/MEALSEA/prompt-enhance/releases/latest) and install it through the DSH Plugin Manager.
+1. Grab the prebuilt `prompt-enhance-*.tgz` from the [latest release](https://github.com/MEALSEA/prompt-enhance/releases/latest) and run `dsh plugin add ./prompt-enhance-*.tgz`; or extract it and point `install_bundle` at the extracted directory.
 2. Or place this repository anywhere on disk (called `<repo>` below) and install the bundle from the DSH Plugin Manager: `install_bundle` with the **absolute path** of `<repo>` (needs approval; affects the whole profile).
    - You can also download a release asset (`prompt-enhance-*.tgz` or the source zip) and pass the extracted directory's absolute path to `install_bundle`.
    - Editing the profile's bundle dependency by hand works too, but Plugin Manager is the supported path.

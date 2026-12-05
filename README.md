@@ -44,7 +44,7 @@
 
 ## 安装
 
-1. 从 [Release](https://github.com/MEALSEA/prompt-enhance/releases/latest) 下载预构建包 `prompt-enhance-*.tgz`（market/插件管理器可直接安装）。
+1. 预构建包：从 [Release](https://github.com/MEALSEA/prompt-enhance/releases/latest) 下载 `prompt-enhance-*.tgz`，`dsh plugin add ./prompt-enhance-*.tgz` 安装；或解压后用 `install_bundle` 指向解压目录。
 2. 或把本仓库放到本机任意目录（下文记作 `<repo>`）走本地 bundle 安装。
 3. 在 DSH 的 Plugin Manager 里安装这个 bundle：`install_bundle`，target 传 **`<repo>` 的绝对路径**（需要审批，影响整个 profile）。
    - 也可以从 [Releases](https://github.com/MEALSEA/prompt-enhance/releases) 下载发布包（`prompt-enhance-*.tgz` / 源码压缩包），解压后把解压目录的绝对路径传给 `install_bundle`。
