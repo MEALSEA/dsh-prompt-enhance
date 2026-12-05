@@ -1,8 +1,8 @@
 # 提示词增强 · prompt-enhance
 
-[![CI](https://github.com/MEASAEA/prompt-enhance/actions/workflows/ci.yml/badge.svg)](https://github.com/MEASAEA/prompt-enhance/actions/workflows/ci.yml)
+[![CI](https://github.com/MEALSEA/prompt-enhance/actions/workflows/ci.yml/badge.svg)](https://github.com/MEALSEA/prompt-enhance/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![release](https://img.shields.io/github/v/release/MEASAEA/prompt-enhance)](https://github.com/MEASAEA/prompt-enhance/releases)
+[![release](https://img.shields.io/github/v/release/MEALSEA/prompt-enhance)](https://github.com/MEALSEA/prompt-enhance/releases)
 
 > 给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的输入框加一枚「优化提示词」芯片：点一下把草稿改得更清楚、更可执行，**先预览、确认后才写回**，可撤销。
 
@@ -44,7 +44,7 @@
 
 1. 把本仓库放到本机任意目录（下文记作 `<repo>`）。
 2. 在 DSH 的 Plugin Manager 里安装这个 bundle：`install_bundle`，target 传 **`<repo>` 的绝对路径**（需要审批，影响整个 profile）。
-   - 也可以从 [Releases](https://github.com/MEASAEA/prompt-enhance/releases) 下载发布包（`prompt-enhance-*.tgz` / 源码压缩包），解压后把解压目录的绝对路径传给 `install_bundle`。
+   - 也可以从 [Releases](https://github.com/MEALSEA/prompt-enhance/releases) 下载发布包（`prompt-enhance-*.tgz` / 源码压缩包），解压后把解压目录的绝对路径传给 `install_bundle`。
    - 也可以手动在 profile 的 bundle 依赖里指向该目录，但官方推荐用 Plugin Manager，避免手改 profile。
 3. 装好后刷新页面即可看到工具行里的「优化提示词」芯片。
 4. 之后若只改了 `index.js`（Host 半），在 Plugin Manager 里把 `include:prompt-enhance` 禁用再启用即可重新装载，无需重启 DSH。
@@ -126,6 +126,6 @@ node test/smoke.mjs     # Client 半：包元数据、槽位注册、渲染、�
 
 ## 许可
 
-[MIT License](LICENSE) © 2026 MEASAEA。第三方图标与商标说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+[MIT License](LICENSE) © 2026 MEALSEA。第三方图标与商标说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 本项目是非官方扩展，与 DeepSeek 无隶属关系。

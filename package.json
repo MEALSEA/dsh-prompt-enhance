@@ -4,7 +4,7 @@
   "private": true,
   "description": "DeepSeek Harness plugin: one-click prompt improvement with preview-and-apply, model selection, theme and language aware.",
   "license": "MIT",
-  "author": "MEASAEA",
+  "author": "MEALSEA",
   "type": "module",
   "engines": {
     "node": ">=18"
@@ -18,11 +18,11 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/MEASAEA/prompt-enhance.git"
+    "url": "git+https://github.com/MEALSEA/prompt-enhance.git"
   },
-  "homepage": "https://github.com/MEASAEA/prompt-enhance#readme",
+  "homepage": "https://github.com/MEALSEA/prompt-enhance#readme",
   "bugs": {
-    "url": "https://github.com/MEASAEA/prompt-enhance/issues"
+    "url": "https://github.com/MEALSEA/prompt-enhance/issues"
   },
   "scripts": {
     "test": "node test/host.mjs && node test/smoke.mjs"
