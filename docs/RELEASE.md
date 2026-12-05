@@ -1,17 +1,20 @@
 # 分阶段发布手册（npm + GitHub + Catalog）
 
-**当前状态（2026-12-05 更新）：1.0.0 已发布到 npm，阶段 1、2 完成。**
+**当前状态（2026-12-05 更新）：`1.0.1` 已发布到 npm，阶段 1、2 完成。**
 
-- npm：`@mealsea/dsh-prompt-enhance@1.0.0`（`dist-tags.latest`），staged id `396ef527-93b6-4b6d-99c2-6782961943af` 于 15:46:37 创建、15:51:18 审批发布，随后 stage 记录被消费（`npm stage list` 为空属正常）。
-- 制品：15 files / 114807 B / `sha256=95b9a63520f07be17af5792e1215fad8d20b22466a8aaf343062f0b94a7107c2`、`shasum=27c303ed0656361fa1526240e3f2e0e579df0604`；`node scripts/publish.mjs verify` 已通过（tarball 与 `dist.integrity` 一致）。
-- npm 会为 staged publishing 保留一个 `0.0.0-stage` 占位版本（说明为 "Temporary package placeholder for staged publishing"），不要对外引用；`latest` 指向 `1.0.0`。
-- 注意：发布出去的制品是**暂存时刻的 15 文件版本**；此后仓库 `docs/` 有新增（`RELEASE.md`、`AUDIT-1.0.0.md`），两者不同源但不影响运行时。
+- npm：`@mealsea/dsh-prompt-enhance`，`dist-tags.latest = 1.0.1`。
+  - `1.0.0`：staged id `396ef527-93b6-4b6d-99c2-6782961943af` 于 15:46:37 创建、15:51:18 审批发布；15 files / 114807 B / `sha256=95b9a63520f07be17af5792e1215fad8d20b22466a8aaf343062f0b94a7107c2`、`shasum=27c303ed…`。
+  - `1.0.1`：staged id `34f37190-7e82-4f5a-a224-9f1724f843a2` 于 16:01:05 创建、16:05 前后审批发布；17 files / 121730 B / `sha256=780f6b8cda63fb596acabd799cc137046d68f78a586e6d020a52cc8e2a243170`、`shasum=9e436e63…`。与 `1.0.0` 相比运行时文件不变，仅补 `docs/RELEASE.md`、`docs/AUDIT-1.0.0.md` 与版本号。
+- 两次发布均用 `node scripts/publish.mjs verify <version>` 复核：tarball 与 `dist.integrity` 一致。
+- npm 会为 staged publishing 保留一个 `0.0.0-stage` 占位版本（说明为 "Temporary package placeholder for staged publishing"），不要对外引用；`latest` 指向 `1.0.1`。
+- 注意：发布出去的制品是**暂存时刻**的文件集合；此后仓库 `docs/` 若有新增，需再发一版才会进 npm 包。
+- `1.0.1` 只走阶段 1（npm）与阶段 2（校验）+ 文档更新：**没有新建 GitHub Release**；`v1.0.0` 的 Release 说明已补「从 npm 安装」与 integrity，`1.0.1` 打的是 git tag、无资产（运行时与 `v1.0.0` 相同）。
 
 本文件把「发布」拆成可单独审批、可单独回滚的阶段。阶段 1 是唯一会写入 registry 的一步。
 
 - 仓库：<https://github.com/MEALSEA/prompt-enhance>
 - 发布名：`@mealsea/dsh-prompt-enhance`
-- 版本：`1.0.0`（npm 版本号一旦发布不可复用）
+- 版本：`1.0.1`（npm 版本号一旦发布不可复用）
 - Catalog：`awesome-dsh-plugin/awesome-dsh-plugin` PR #21280（已开，无需因 npm 发布而改动，见阶段 4）
 
 ---
@@ -25,7 +28,7 @@ node scripts/publish.mjs check
 它做四件事并逐条断言：
 
 1. 生成 `.pkg/`（仓库清单仍是 `@local/prompt-enhance` + `private`，供本地路径安装）；
-2. `npm pack` 出 `dist/mealsea-dsh-prompt-enhance-1.0.0.tgz`；
+2. `npm pack` 出 `dist/mealsea-dsh-prompt-enhance-<version>.tgz`；
 3. 校验：包名/版本/`private` 已移除/`publishConfig.access=public`/`dsh.bundle.patch`/`exports` 完整；
 4. **把 `cordis.patch.yml` 里的 `@local/prompt-enhance` 改写为 `@mealsea/dsh-prompt-enhance`**——
    否则从 registry 安装后插件树无法解析到该模块（这是本地路径安装与 npm 安装最容易踩的差异）。
@@ -63,12 +66,12 @@ node scripts/publish.mjs verify                # 阶段 2
 ## 2. 校验 registry 制品（只读）
 
 ```bash
-node scripts/publish.mjs verify
+node scripts/publish.mjs verify <version>
 ```
 
 断言链：
 
-1. `npm view @mealsea/dsh-prompt-enhance version` = `1.0.0`；
+1. `npm view @mealsea/dsh-prompt-enhance version` = 最新已发布版本（当前 `1.0.1`）；
 2. 下载 `dist.tarball`，重算 `sha512` 与 `dist.integrity` 一致（防止镜像/传输损坏）；
 3. 解包到 `dist/verify/`，确认 `package.json` 的 name/version；
 4. 确认发布出去的 `cordis.patch.yml` 命名的是 `@mealsea/dsh-prompt-enhance`。

@@ -32,7 +32,7 @@
 ## 安装
 
 1. 工作区里已有完整包（`package.json` + `dsh.bundle.patch`）。
-2. 从 npm 安装：`dsh plugin add @mealsea/dsh-prompt-enhance@1.0.0`（包页 <https://www.npmjs.com/package/@mealsea/dsh-prompt-enhance>）。
+2. 从 npm 安装：`dsh plugin add @mealsea/dsh-prompt-enhance@1.0.1`（包页 <https://www.npmjs.com/package/@mealsea/dsh-prompt-enhance>）。
 3. 或本地安装：用 `plugin_manager` 的 `install_bundle`，`target` 传本包**绝对目录**；安装影响整个 profile，需要审批。
 4. 以返回的 `application` 为准：`applied` 表示已生效；`restart-required` 表示要重启才能加载新的 JS 模块。
 5. 在 Plugins 列表里确认标题/描述/图标；然后在任意会话里看工具行。

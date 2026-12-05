@@ -44,7 +44,7 @@
 
 ## 安装
 
-1. **npm（推荐）**：`dsh plugin add @mealsea/dsh-prompt-enhance@1.0.0`（包页：<https://www.npmjs.com/package/@mealsea/dsh-prompt-enhance>）。
+1. **npm（推荐）**：`dsh plugin add @mealsea/dsh-prompt-enhance@1.0.1`（包页：<https://www.npmjs.com/package/@mealsea/dsh-prompt-enhance>）。
 2. 预构建包：从 [Release](https://github.com/MEALSEA/prompt-enhance/releases/latest) 下载 `prompt-enhance-*.tgz`，`dsh plugin add ./prompt-enhance-*.tgz` 安装；或解压后用 `install_bundle` 指向解压目录。
 3. 或把本仓库放到本机任意目录（下文记作 `<repo>`）走本地 bundle 安装。
 4. 在 DSH 的 Plugin Manager 里安装这个 bundle：`install_bundle`，target 传 **`<repo>` 的绝对路径**（需要审批，影响整个 profile）。
@@ -53,7 +53,7 @@
 5. 装好后刷新页面即可看到工具行里的「优化提示词」芯片。
 6. 之后若只改了 `index.js`（Host 半），在 Plugin Manager 里把 `include:prompt-enhance` 禁用再启用即可重新装载，无需重启 DSH。
 
-> 说明：仓库 `package.json` 是 `@local/prompt-enhance`（供本地路径安装）；npm 制品由 `node scripts/publish.mjs` 构建，发布时会把 `cordis.patch.yml` 里的包名改写为 `@mealsea/dsh-prompt-enhance`。npm 上当前版本为 `1.0.0`（2026-12-05 发布，`sha512` 见 `docs/RELEASE.md`）。
+> 说明：仓库 `package.json` 是 `@local/prompt-enhance`（供本地路径安装）；npm 制品由 `node scripts/publish.mjs` 构建，发布时会把 `cordis.patch.yml` 里的包名改写为 `@mealsea/dsh-prompt-enhance`。npm 上当前版本为 `1.0.1`（2026-12-05 发布，`sha512` 见 `docs/RELEASE.md`）。
 
 ## 使用
 
@@ -128,17 +128,17 @@ node test/smoke.mjs     # Client 半：包元数据、槽位注册、渲染、�
 
 1. 修改 `package.json` 的 `version`，在 `CHANGELOG.md` 顶部加一节。
 2. 本地跑 `node test/host.mjs` 与 `node test/smoke.mjs`，并确认 CI 绿。
-3. 提交后打标签：`git tag -a v1.0.1 -m "v1.0.1"` → `git push origin v1.0.1`。
+3. 提交后打标签：`git tag -a v<version> -m "v<version>"` → `git push origin v<version>`。
 4. 打发布包（与 Release 资产一致）：
 
    ```bash
    rm -rf .stage dist && mkdir -p .stage/package dist
    # 把 package.json 的 files 里声明的文件复制进 .stage/package
-   tar -czf dist/prompt-enhance-1.0.1.tgz -C .stage package
-   git archive --format=zip --prefix=prompt-enhance-1.0.1/ -o dist/prompt-enhance-1.0.1.zip HEAD
+   tar -czf dist/prompt-enhance-<version>.tgz -C .stage package
+   git archive --format=zip --prefix=prompt-enhance-<version>/ -o dist/prompt-enhance-<version>.zip HEAD
    ```
 
-5. 发布 GitHub Release：`gh release create v1.0.1 dist/prompt-enhance-1.0.1.tgz dist/prompt-enhance-1.0.1.zip --notes-file <说明>`。
+5. 发布 GitHub Release：`gh release create v<version> dist/prompt-enhance-<version>.tgz dist/prompt-enhance-<version>.zip --notes-file <说明>`。
 6. 发布 npm（staged publishing：上传不需要 2FA 绕过，approve 时需要 2FA）：
 
    ```bash
@@ -150,7 +150,7 @@ node test/smoke.mjs     # Client 半：包元数据、槽位注册、渲染、�
 
    暂存版本有有效期，stage 之后要尽快 approve。
 
-> 仓库清单保持 `@local/prompt-enhance` + `private: true`（供本地路径安装）；`node scripts/publish.mjs` 会生成 npm 包 `@mealsea/dsh-prompt-enhance` 并把 bundle patch 改名为该公共包名。npm 上 `1.0.0` 已于 2026-12-05 发布。`.tgz` 用 `package/` 前缀打包，可直接 `npm i ./prompt-enhance-1.0.1.tgz` 或解压后交给 `install_bundle`。
+> 仓库清单保持 `@local/prompt-enhance` + `private: true`（供本地路径安装）；`node scripts/publish.mjs` 会生成 npm 包 `@mealsea/dsh-prompt-enhance` 并把 bundle patch 改名为该公共包名。npm 上当前版本为 `1.0.1`（2026-12-05，与 `1.0.0` 运行时文件相同，仅补最新文档）。`.tgz` 用 `package/` 前缀打包，可直接 `npm i ./prompt-enhance-<version>.tgz` 或解压后交给 `install_bundle`。
 
 ## 版本记录
 

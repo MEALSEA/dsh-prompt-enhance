@@ -44,7 +44,7 @@ Composer tool row:  [+] [permissions] [Sparkles Improve prompt]        [model v]
 
 ## Install
 
-1. **npm (recommended)**: `dsh plugin add @mealsea/dsh-prompt-enhance@1.0.0` ([package page](https://www.npmjs.com/package/@mealsea/dsh-prompt-enhance)).
+1. **npm (recommended)**: `dsh plugin add @mealsea/dsh-prompt-enhance@1.0.1` ([package page](https://www.npmjs.com/package/@mealsea/dsh-prompt-enhance)).
 2. Grab the prebuilt `prompt-enhance-*.tgz` from the [latest release](https://github.com/MEALSEA/prompt-enhance/releases/latest) and run `dsh plugin add ./prompt-enhance-*.tgz`; or extract it and point `install_bundle` at the extracted directory.
 3. Or place this repository anywhere on disk (called `<repo>` below) and install the bundle from the DSH Plugin Manager: `install_bundle` with the **absolute path** of `<repo>` (needs approval; affects the whole profile).
    - You can also download a release asset (`prompt-enhance-*.tgz` or the source zip) and pass the extracted directory's absolute path to `install_bundle`.
@@ -125,17 +125,17 @@ Current assertion counts: `host` 56, `smoke` 201. The tests never touch a real b
 
 1. Bump `version` in `package.json` (and the staged manifest used for npm) and add a `CHANGELOG.md` section.
 2. Run `node test/host.mjs` and `node test/smoke.mjs` locally; make sure CI is green.
-3. Commit, then tag: `git tag -a v1.0.1 -m "v1.0.1"` and `git push origin v1.0.1`.
+3. Commit, then tag: `git tag -a v<version> -m "v<version>"` and `git push origin v<version>`.
 4. Build the release artifacts:
 
    ```bash
    rm -rf .stage dist && mkdir -p .stage/package dist
    # copy the files listed in package.json "files" into .stage/package
-   tar -czf dist/prompt-enhance-1.0.1.tgz -C .stage package
-   git archive --format=zip --prefix=prompt-enhance-1.0.1/ -o dist/prompt-enhance-1.0.1.zip HEAD
+   tar -czf dist/prompt-enhance-<version>.tgz -C .stage package
+   git archive --format=zip --prefix=prompt-enhance-<version>/ -o dist/prompt-enhance-<version>.zip HEAD
    ```
 
-5. Publish the GitHub release: `gh release create v1.0.1 dist/prompt-enhance-1.0.1.tgz dist/prompt-enhance-1.0.1.zip --notes-file <notes>`.
+5. Publish the GitHub release: `gh release create v<version> dist/prompt-enhance-<version>.tgz dist/prompt-enhance-<version>.zip --notes-file <notes>`.
 6. Publish to npm with staged publishing (no 2FA token flag needed for the upload; approval needs 2FA):
 
    ```bash
@@ -148,7 +148,7 @@ Current assertion counts: `host` 56, `smoke` 201. The tests never touch a real b
 
    Staged versions expire; approve promptly after staging.
 
-> The repository manifest stays `@local/prompt-enhance` with `private: true` because it is also installed as a local path bundle; `scripts/publish.mjs` produces the npm-shaped artifact under `@mealsea/dsh-prompt-enhance` and rewrites the bundle patch to that name. npm has `1.0.0` published on 2026-12-05.
+> The repository manifest stays `@local/prompt-enhance` with `private: true` because it is also installed as a local path bundle; `scripts/publish.mjs` produces the npm-shaped artifact under `@mealsea/dsh-prompt-enhance` and rewrites the bundle patch to that name. npm currently has `1.0.1` published (2026-12-05); it carries identical runtime files to `1.0.0` plus the latest docs.
 
 ## Changelog
 

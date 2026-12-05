@@ -2,6 +2,13 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [1.0.1] - 2026-12-05
+
+### 变更
+
+- 同步仓库文档进 npm 包：`README` 安装段新增 `dsh plugin add @mealsea/dsh-prompt-enhance@1.0.1`，补充 `docs/RELEASE.md`（staged publishing 流程）与 `docs/AUDIT-1.0.0.md`（发布前检查）。
+- 运行时文件与 1.0.0 完全一致（`client.js` / `index.js` / `locale` / `cordis.patch.yml` 无改动），仅文档与版本号变化。
+
 ## [1.0.0] - 2026-12-05
 
 首个公开版本。
