@@ -56,6 +56,7 @@
 ## 安装
 
 1. **npm（推荐）**：`dsh plugin add @mealsea/dsh-prompt-enhance@1.0.1`（包页：<https://www.npmjs.com/package/@mealsea/dsh-prompt-enhance>）。
+   - 同一制品也发布在 [GitHub Packages](https://github.com/MEALSEA/dsh-prompt-enhance/pkgs/npm/dsh-prompt-enhance)（需 GitHub token 才能安装，日常用 npmjs 即可）。
 2. 预构建包：从 [Release](https://github.com/MEALSEA/dsh-prompt-enhance/releases/latest) 下载 `prompt-enhance-*.tgz`，`dsh plugin add ./prompt-enhance-*.tgz` 安装；或解压后用 `install_bundle` 指向解压目录。
 3. 或把本仓库放到本机任意目录（下文记作 `<repo>`）走本地 bundle 安装。
 4. 在 DSH 的 Plugin Manager 里安装这个 bundle：`install_bundle`，target 传 **`<repo>` 的绝对路径**（需要审批，影响整个 profile）。

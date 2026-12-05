@@ -56,6 +56,7 @@ The plugin settings page, opened from the gear in the panel footer and also moun
 ## Install
 
 1. **npm (recommended)**: `dsh plugin add @mealsea/dsh-prompt-enhance@1.0.1` ([package page](https://www.npmjs.com/package/@mealsea/dsh-prompt-enhance)).
+   - The same artifact is mirrored to [GitHub Packages](https://github.com/MEALSEA/dsh-prompt-enhance/pkgs/npm/dsh-prompt-enhance) (installing from there needs a GitHub token; npmjs is the everyday path).
 2. Grab the prebuilt `prompt-enhance-*.tgz` from the [latest release](https://github.com/MEALSEA/dsh-prompt-enhance/releases/latest) and run `dsh plugin add ./prompt-enhance-*.tgz`; or extract it and point `install_bundle` at the extracted directory.
 3. Or place this repository anywhere on disk (called `<repo>` below) and install the bundle from the DSH Plugin Manager: `install_bundle` with the **absolute path** of `<repo>` (needs approval; affects the whole profile).
    - You can also download a release asset (`prompt-enhance-*.tgz` or the source zip) and pass the extracted directory's absolute path to `install_bundle`.
