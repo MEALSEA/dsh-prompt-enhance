@@ -9,7 +9,6 @@ build/
 .stage/
 .verify/
 .dl/
-dist/
 *.log
 
 # 编辑器与系统
