@@ -3,6 +3,7 @@
 [中文](./README.md) · **English**
 
 [![CI](https://github.com/MEALSEA/dsh-prompt-enhance/actions/workflows/ci.yml/badge.svg)](https://github.com/MEALSEA/dsh-prompt-enhance/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/@mealsea/dsh-prompt-enhance)](https://www.npmjs.com/package/@mealsea/dsh-prompt-enhance)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![release](https://img.shields.io/github/v/release/MEALSEA/dsh-prompt-enhance)](https://github.com/MEALSEA/dsh-prompt-enhance/releases)
 
