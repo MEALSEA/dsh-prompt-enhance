@@ -1,5 +1,9 @@
 # 提示词增强 · prompt-enhance
 
+[![CI](https://github.com/MEASAEA/prompt-enhance/actions/workflows/ci.yml/badge.svg)](https://github.com/MEASAEA/prompt-enhance/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![release](https://img.shields.io/github/v/release/MEASAEA/prompt-enhance)](https://github.com/MEASAEA/prompt-enhance/releases)
+
 > 给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的输入框加一枚「优化提示词」芯片：点一下把草稿改得更清楚、更可执行，**先预览、确认后才写回**，可撤销。
 
 纯 JavaScript、单文件客户端、无构建步骤、无第三方运行时依赖。
@@ -40,6 +44,7 @@
 
 1. 把本仓库放到本机任意目录（下文记作 `<repo>`）。
 2. 在 DSH 的 Plugin Manager 里安装这个 bundle：`install_bundle`，target 传 **`<repo>` 的绝对路径**（需要审批，影响整个 profile）。
+   - 也可以从 [Releases](https://github.com/MEASAEA/prompt-enhance/releases) 下载发布包（`prompt-enhance-*.tgz` / 源码压缩包），解压后把解压目录的绝对路径传给 `install_bundle`。
    - 也可以手动在 profile 的 bundle 依赖里指向该目录，但官方推荐用 Plugin Manager，避免手改 profile。
 3. 装好后刷新页面即可看到工具行里的「优化提示词」芯片。
 4. 之后若只改了 `index.js`（Host 半），在 Plugin Manager 里把 `include:prompt-enhance` 禁用再启用即可重新装载，无需重启 DSH。
@@ -100,7 +105,7 @@ node test/host.mjs      # Host 半：路由、鉴权、限长、超时、取消�
 node test/smoke.mjs     # Client 半：包元数据、槽位注册、渲染、定位、引擎、设置
 ```
 
-当前断言数：`host` 56 项、`smoke` 201 项。测试不接触真实浏览器与网络。
+当前断言数：`host` 56 项、`smoke` 201 项。测试不接触真实浏览器与网络。CI 在 Node 20 / 22 / 24 上跑同样两条命令（[工作流](.github/workflows/ci.yml)）。
 
 ## 已知边界
 
@@ -114,6 +119,10 @@ node test/smoke.mjs     # Client 半：包元数据、槽位注册、渲染、�
 - 插件本身不收集、不上报任何数据，没有遥测。
 - 改写请求只发往 DSH Host 的同源路由，由 DSH 用你配置的模型服务完成；草稿内容不会离开 DSH 的既有链路。
 - 设置与模型选择只存在本机 `localStorage`。
+
+## 版本记录
+
+见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 许可
 
