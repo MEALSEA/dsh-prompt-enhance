@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Prompt improve",
+    "description": "Suggests a clearer, more complete rewrite of the composer draft and applies it only after you confirm.",
+    "detail": "docs/DETAIL.md"
+  }
+}

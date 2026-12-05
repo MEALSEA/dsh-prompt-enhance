@@ -1,0 +1,122 @@
+# 提示词增强 · prompt-enhance
+
+> 给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的输入框加一枚「优化提示词」芯片：点一下把草稿改得更清楚、更可执行，**先预览、确认后才写回**，可撤销。
+
+纯 JavaScript、单文件客户端、无构建步骤、无第三方运行时依赖。
+
+```
+输入框工具行：  [+] [权限] [✨ 优化提示词]                    [模型 ▾] [↑]
+                                  │ 点击（不调用模型）
+                                  ▼
+        ┌────────────────────────────────────────────┐
+        │ ✨ 提示词增强   尚未调用模型                 │
+        │ 原文                                        │
+        │ 帮我看看这段报错                             │
+        │ 点"开始优化"才会调用模型改写；取消不会产生消耗。│
+        │                            [取消] [开始优化] │
+        └────────────────────────────────────────────┘
+```
+
+## 特性
+
+| | |
+| --- | --- |
+| **两步确认，不白烧 token** | 点芯片只展开「确认态」（原文 + `[取消] [开始优化]`）；点「开始优化」才真正请求模型。取消 / `Esc` / 点面板外都零消耗。 |
+| **默认走 LLM** | Host 半注册同源路由，用当前默认模型（`agentDefaultModel`）改写；模型不可用时自动降级为本地规则结果，并在面板标明原因。 |
+| **可选模型** | 面板右上角列出可用模型，首项「跟随默认」；切换只影响下一次请求，不触发请求。选择记在 `localStorage`，模型消失时自动回落。 |
+| **前缀也能用** | 草稿以 `/goal …`、`/plan …` 或开头的 `@文件` 引用芯片开头时，只把前缀后的正文送去改写，写回也只替换正文，命令与引用原样保留。 |
+| **不遮挡输入** | 面板浮在输入卡片**外侧**（下方优先，空间不足翻到上方），不会压住正在输入的草稿。 |
+| **跟随外观** | 亮/暗、正文字号、控件尺寸跟随 DSH 外观设置；浮层 portal 到 `body` 时同步 `color-scheme`。 |
+| **语言跟随 / CN·EN** | 默认跟随 DSH 语言；设置页可锁定 CN 或 EN，锁定后模型也用对应语言的 system prompt。 |
+| **设置页** | 面板左下角齿轮进入插件设置页；同一页也挂载在 DSH「设置」栏（`settings.section`）。 |
+| **写回安全** | 冲突判定只比较正文；写回用 detect 坐标（芯片按 1 个字符折算）+ 当前 revision 做 CAS；失败时显示原因而不是谎报冲突。写入后 5 秒内可撤销。 |
+
+## 环境要求
+
+- DeepSeek Harness（Desktop 或 Web），插件系统可用；Host 半依赖 `webServer` 服务。
+- 运行测试需要 Node.js 18+（使用 ESM 与内置测试脚本，不依赖第三方包）。
+
+## 安装
+
+1. 把本仓库放到本机任意目录（下文记作 `<repo>`）。
+2. 在 DSH 的 Plugin Manager 里安装这个 bundle：`install_bundle`，target 传 **`<repo>` 的绝对路径**（需要审批，影响整个 profile）。
+   - 也可以手动在 profile 的 bundle 依赖里指向该目录，但官方推荐用 Plugin Manager，避免手改 profile。
+3. 装好后刷新页面即可看到工具行里的「优化提示词」芯片。
+4. 之后若只改了 `index.js`（Host 半），在 Plugin Manager 里把 `include:prompt-enhance` 禁用再启用即可重新装载，无需重启 DSH。
+
+> 说明：本插件以本地 bundle 形式安装，不发布到 npm；`package.json` 的 `files` 只声明运行时需要的文件。
+
+## 使用
+
+1. 在输入框里写草稿（可以带 `/goal` 前缀或 `@文件` 引用）。
+2. 点工具行的「✨ 优化提示词」→ 面板显示原文，**此时还没有调用模型**。
+3. 点「开始优化」→ 面板显示「原文 / 增强后」与改动说明；可切换右上角模型后重试。
+4. 点「应用修改」写回草稿；5 秒内可撤销。
+
+## 设置
+
+面板左下角齿轮 → 插件设置页（同一页也在 DSH「设置」→「提示词增强」）：
+
+- **基本外观**：字号（跟随界面 / 紧凑 / 标准）、语言（CN / EN，可恢复跟随 DSH）。
+- **详细设置**：增强方式（自动 / 仅模型 / 仅规则）、请求超时（10 / 20 / 30 秒）、显示调试信息、恢复默认。
+
+设置存储于 `localStorage` 的 `prompt-enhance:settings`，模型选择存于 `prompt-enhance:model`。
+
+## 工作原理
+
+```
+Client（client.js）                      Host（index.js）
+  conversation.input.left 槽位
+  芯片 / 浮层 / 设置页        ── POST /api/prompt-enhance/enhance ──▶  校验、超时、取消
+                                                                    ctx.llm.stream(...)
+  规则引擎（降级通道）        ◀── { text } ────────────────────────  清洗输出
+```
+
+- **Client 半**只依赖 slot 服务与 `InputActions`（`insertText` / `setDraft`），拿不到模型能力；
+- **Host 半**用 `ctx.webServer.register` 暴露同源路由（主 `/api/prompt-enhance/enhance`，备用 `/x-prompt-enhance/enhance` 以绕开网关前缀路由），在内部调 `ctx.llm.stream`；
+- Client 端探测顺序：Remote → `host.call` → 同源 HTTP → 本地规则；任一失败自动降级并标注。
+
+更细的设计、逐轮实测记录与代码片段见 [开发文档](docs/prompt-enhance-plugin-dev.md)；安装细节与边界见 [docs/DETAIL.md](docs/DETAIL.md)。
+
+## 目录结构
+
+```
+package.json            # bundle 元数据（dsh.bundle.patch / dsh.client）
+cordis.patch.yml        # 插件插入补丁
+index.js                # Host 半：同源路由 + ctx.llm.stream
+client.js               # Client 半：芯片 + 浮层 + 引擎（模型/HTTP/规则）
+locale/{zh,en}.json     # 插件列表展示信息
+icon.svg                # 图标
+docs/                   # 开发文档与详情
+test/host.mjs           # Host 半单测（伪造 ctx/req/res）
+test/smoke.mjs          # 无浏览器冒烟测试
+```
+
+## 开发与测试
+
+```bash
+# 全部通过才提交
+node test/host.mjs      # Host 半：路由、鉴权、限长、超时、取消、模型目录/选择
+node test/smoke.mjs     # Client 半：包元数据、槽位注册、渲染、定位、引擎、设置
+```
+
+当前断言数：`host` 56 项、`smoke` 201 项。测试不接触真实浏览器与网络。
+
+## 已知边界
+
+- 面板浮层用 `portal` 渲染到 `body`，因此不会随输入卡片一起被裁剪；代价是定位需自己计算（见开发文档 §5.2）。
+- 引用芯片夹在正文中间时不支持改写（只支持开头的连续前缀），按钮会说明原因。
+- 模型通道要求 DSH 已配置默认模型；没有可用模型时只出规则结果并标注「本地规则增强」。
+- 插件设置页无法代替 DSH 自带的设置弹窗（官方没有公开的打开接口），只能通过齿轮或设置栏进入。
+
+## 隐私
+
+- 插件本身不收集、不上报任何数据，没有遥测。
+- 改写请求只发往 DSH Host 的同源路由，由 DSH 用你配置的模型服务完成；草稿内容不会离开 DSH 的既有链路。
+- 设置与模型选择只存在本机 `localStorage`。
+
+## 许可
+
+[MIT License](LICENSE) © 2026 MEASAEA。第三方图标与商标说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+本项目是非官方扩展，与 DeepSeek 无隶属关系。

@@ -1,0 +1,6 @@
+# 把本插件插入到当前 profile 的插件树。
+# 安装：plugin_manager install_bundle，target 传本包绝对目录。
+- insert:
+    - id: prompt-enhance
+      name: '@local/prompt-enhance'
+      config: {}
