@@ -2,6 +2,14 @@
 
 本项目遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
 
+## [Unreleased]
+
+### 变更
+
+- 仓库更名为 `MEALSEA/dsh-prompt-enhance`（贴合 DSH 插件生态的 `dsh-` 前缀惯例；GitHub 旧链接 301 重定向）。npm 包名不变，仍为 `@mealsea/dsh-prompt-enhance`。
+- 英文标题由 `Prompt improve` 改为 `Improve prompt`（`locale/en.json` 的 `meta.title` 与面板标题一致）。
+- README / README.en 新增「效果」截图两枚：优化面板、插件设置页。
+
 ## [1.0.1] - 2026-12-05
 
 ### 变更

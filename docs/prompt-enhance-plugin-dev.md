@@ -376,7 +376,7 @@ ctx.slots.inject('conversation.input.left', () =>
 | `trigger.tip.empty` | 先输入一些内容 | Type something first |
 | `trigger.tip.busy` | 正在发送或排队中，稍后再试 | Sending — try again in a moment |
 | `trigger.tip.chips` | 草稿里有引用标签，改写会丢失标签 | Draft has reference chips that a rewrite would drop |
-| `panel.title` | 提示词增强 | Prompt improve |
+| `panel.title` | 提示词增强 | Improve prompt |
 | `panel.channel.rules` | 本地规则增强 | Local rules |
 | `panel.channel.model` | 模型增强 | Model |
 | `panel.status.loading` | 生成中… | Improving… |
@@ -417,7 +417,7 @@ ctx.slots.inject('conversation.input.left', () =>
 ```json
 {
   "meta": {
-    "title": "Prompt improve",
+    "title": "Improve prompt",
     "description": "Suggests a clearer, more complete rewrite of the composer draft and applies it only after you confirm.",
     "detail": "docs/DETAIL.md"
   }
@@ -1742,7 +1742,7 @@ ELECTRON_RUN_AS_NODE=1 "/d/dsh/DeepSeek Harness.exe" test/smoke.mjs
 3. **健壮性**：`apply` 中对 `ctx.locale.register`/`bind` 做存在性与异常保护（热重载残留的 "already has locale" 只退化为本地字典，不拖垮整块 UI）。
 4. **模型通道改为插件 Host 半 + 同源路由**（见 §6.5 / §9.6）。原设计假设 Client 半能直接调用模型，实测不可行；v1 改为 Host 半 `ctx.webServer.register` + `ctx.llm`，Client 半 `fetch`。由此新增一条运维事实：**Host 半改动后无需重启，禁用→启用插件即可重新装载**；未装载时路由 404，`enhance()` 自动降级为规则结果并置 `degraded: true` / `degradedCode`，状态行提示原因。
 
-自测覆盖新增：`dicts.zh['panel.title']==='提示词增强'`、`dicts.en['panel.title']==='Prompt improve'`、`makeT((k)=>k)('panel.title')==='提示词增强'`、状态行标题 `✨ 提示词增强`、渲染文本中不含 `^(panel|trigger)\.` 的原始 key。
+自测覆盖新增：`dicts.zh['panel.title']==='提示词增强'`、`dicts.en['panel.title']==='Improve prompt'`、`makeT((k)=>k)('panel.title')==='提示词增强'`、状态行标题 `✨ 提示词增强`、渲染文本中不含 `^(panel|trigger)\.` 的原始 key。
 
 ### 14.2 第二轮实测：模型通道 502 `empty model output`
 

@@ -1,10 +1,10 @@
-# prompt-enhance
+# dsh-prompt-enhance
 
 [中文](./README.md) · **English**
 
-[![CI](https://github.com/MEALSEA/prompt-enhance/actions/workflows/ci.yml/badge.svg)](https://github.com/MEALSEA/prompt-enhance/actions/workflows/ci.yml)
+[![CI](https://github.com/MEALSEA/dsh-prompt-enhance/actions/workflows/ci.yml/badge.svg)](https://github.com/MEALSEA/dsh-prompt-enhance/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![release](https://img.shields.io/github/v/release/MEALSEA/prompt-enhance)](https://github.com/MEALSEA/prompt-enhance/releases)
+[![release](https://img.shields.io/github/v/release/MEALSEA/dsh-prompt-enhance)](https://github.com/MEALSEA/dsh-prompt-enhance/releases)
 
 > Adds an **Improve prompt** chip to the [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) composer: one click rewrites your draft into a clearer, more actionable request. **Preview first, write back only after you confirm**, and undo if you change your mind.
 
@@ -22,6 +22,16 @@ Composer tool row:  [+] [permissions] [Sparkles Improve prompt]        [model v]
         |                          [Cancel] [Start]    |
         +----------------------------------------------+
 ```
+
+## Demo
+
+The panel: you confirm first, then the model runs, then the draft is written back.
+
+![Enhance panel](docs/images/enhance-panel.png)
+
+The plugin settings page, opened from the gear in the panel footer and also mounted in DSH Settings.
+
+![Plugin settings](docs/images/settings.png)
 
 ## Features
 
@@ -45,7 +55,7 @@ Composer tool row:  [+] [permissions] [Sparkles Improve prompt]        [model v]
 ## Install
 
 1. **npm (recommended)**: `dsh plugin add @mealsea/dsh-prompt-enhance@1.0.1` ([package page](https://www.npmjs.com/package/@mealsea/dsh-prompt-enhance)).
-2. Grab the prebuilt `prompt-enhance-*.tgz` from the [latest release](https://github.com/MEALSEA/prompt-enhance/releases/latest) and run `dsh plugin add ./prompt-enhance-*.tgz`; or extract it and point `install_bundle` at the extracted directory.
+2. Grab the prebuilt `prompt-enhance-*.tgz` from the [latest release](https://github.com/MEALSEA/dsh-prompt-enhance/releases/latest) and run `dsh plugin add ./prompt-enhance-*.tgz`; or extract it and point `install_bundle` at the extracted directory.
 3. Or place this repository anywhere on disk (called `<repo>` below) and install the bundle from the DSH Plugin Manager: `install_bundle` with the **absolute path** of `<repo>` (needs approval; affects the whole profile).
    - You can also download a release asset (`prompt-enhance-*.tgz` or the source zip) and pass the extracted directory's absolute path to `install_bundle`.
    - Editing the profile's bundle dependency by hand works too, but Plugin Manager is the supported path.

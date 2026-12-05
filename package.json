@@ -18,11 +18,11 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/MEALSEA/prompt-enhance.git"
+    "url": "git+https://github.com/MEALSEA/dsh-prompt-enhance.git"
   },
-  "homepage": "https://github.com/MEALSEA/prompt-enhance#readme",
+  "homepage": "https://github.com/MEALSEA/dsh-prompt-enhance#readme",
   "bugs": {
-    "url": "https://github.com/MEALSEA/prompt-enhance/issues"
+    "url": "https://github.com/MEALSEA/dsh-prompt-enhance/issues"
   },
   "scripts": {
     "test": "node test/host.mjs && node test/smoke.mjs"

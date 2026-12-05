@@ -1,5 +1,5 @@
 /**
- * Prompt improve — Host 半（单个 ESM 文件、纯 JS、无构建、无第三方依赖）。
+ * Improve prompt — Host 半（单个 ESM 文件、纯 JS、无构建、无第三方依赖）。
  *
  * 为什么需要这一半：
  *   Client 半拿不到 LLM —— 客户端 bundle 既没有可用的 Host Remote 命名空间（Remote 是

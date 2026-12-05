@@ -68,7 +68,7 @@ node test/host.mjs && node test/smoke.mjs
 node scripts/publish.mjs check
 npm stage list && npm stage view <stage-id>
 npm view @mealsea/dsh-prompt-enhance version dist.tarball dist.integrity
-curl -sI -L -o /dev/null -w '%{http_code}\n' https://github.com/MEALSEA/prompt-enhance/releases/download/v1.0.0/prompt-enhance-1.0.0.tgz
+curl -sI -L -o /dev/null -w '%{http_code}\n' https://github.com/MEALSEA/dsh-prompt-enhance/releases/download/v1.0.0/prompt-enhance-1.0.0.tgz
 gh pr view 21280 --repo awesome-dsh-plugin/awesome-dsh-plugin --json state,mergeable,statusCheckRollup
 ```
 

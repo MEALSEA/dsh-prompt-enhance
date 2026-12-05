@@ -1,10 +1,10 @@
-# 提示词增强 · prompt-enhance
+# 提示词增强 · dsh-prompt-enhance
 
 **中文** · [English](./README.en.md)
 
-[![CI](https://github.com/MEALSEA/prompt-enhance/actions/workflows/ci.yml/badge.svg)](https://github.com/MEALSEA/prompt-enhance/actions/workflows/ci.yml)
+[![CI](https://github.com/MEALSEA/dsh-prompt-enhance/actions/workflows/ci.yml/badge.svg)](https://github.com/MEALSEA/dsh-prompt-enhance/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![release](https://img.shields.io/github/v/release/MEALSEA/prompt-enhance)](https://github.com/MEALSEA/prompt-enhance/releases)
+[![release](https://img.shields.io/github/v/release/MEALSEA/dsh-prompt-enhance)](https://github.com/MEALSEA/dsh-prompt-enhance/releases)
 
 > 给 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的输入框加一枚「优化提示词」芯片：点一下把草稿改得更清楚、更可执行，**先预览、确认后才写回**，可撤销。
 
@@ -22,6 +22,16 @@
         │                            [取消] [开始优化] │
         └────────────────────────────────────────────┘
 ```
+
+## 效果
+
+优化面板：先确认、再调用模型，确认后才写回草稿。
+
+![优化提示词面板](docs/images/enhance-panel.png)
+
+插件设置页：展开栏左下角齿轮进入，同时挂载在 DSH 设置栏。
+
+![插件设置页](docs/images/settings.png)
 
 ## 特性
 
@@ -45,10 +55,10 @@
 ## 安装
 
 1. **npm（推荐）**：`dsh plugin add @mealsea/dsh-prompt-enhance@1.0.1`（包页：<https://www.npmjs.com/package/@mealsea/dsh-prompt-enhance>）。
-2. 预构建包：从 [Release](https://github.com/MEALSEA/prompt-enhance/releases/latest) 下载 `prompt-enhance-*.tgz`，`dsh plugin add ./prompt-enhance-*.tgz` 安装；或解压后用 `install_bundle` 指向解压目录。
+2. 预构建包：从 [Release](https://github.com/MEALSEA/dsh-prompt-enhance/releases/latest) 下载 `prompt-enhance-*.tgz`，`dsh plugin add ./prompt-enhance-*.tgz` 安装；或解压后用 `install_bundle` 指向解压目录。
 3. 或把本仓库放到本机任意目录（下文记作 `<repo>`）走本地 bundle 安装。
 4. 在 DSH 的 Plugin Manager 里安装这个 bundle：`install_bundle`，target 传 **`<repo>` 的绝对路径**（需要审批，影响整个 profile）。
-   - 也可以从 [Releases](https://github.com/MEALSEA/prompt-enhance/releases) 下载发布包（`prompt-enhance-*.tgz` / 源码压缩包），解压后把解压目录的绝对路径传给 `install_bundle`。
+   - 也可以从 [Releases](https://github.com/MEALSEA/dsh-prompt-enhance/releases) 下载发布包（`prompt-enhance-*.tgz` / 源码压缩包），解压后把解压目录的绝对路径传给 `install_bundle`。
    - 也可以手动在 profile 的 bundle 依赖里指向该目录，但官方推荐用 Plugin Manager，避免手改 profile。
 5. 装好后刷新页面即可看到工具行里的「优化提示词」芯片。
 6. 之后若只改了 `index.js`（Host 半），在 Plugin Manager 里把 `include:prompt-enhance` 禁用再启用即可重新装载，无需重启 DSH。

@@ -12,7 +12,7 @@
 
 本文件把「发布」拆成可单独审批、可单独回滚的阶段。阶段 1 是唯一会写入 registry 的一步。
 
-- 仓库：<https://github.com/MEALSEA/prompt-enhance>
+- 仓库：<https://github.com/MEALSEA/dsh-prompt-enhance>
 - 发布名：`@mealsea/dsh-prompt-enhance`
 - 版本：`1.0.1`（npm 版本号一旦发布不可复用）
 - Catalog：`awesome-dsh-plugin/awesome-dsh-plugin` PR #21280（已开，无需因 npm 发布而改动，见阶段 4）
@@ -102,7 +102,7 @@ git add -A && git commit -m "docs: install from npm" && git push
 
 catalog 规则明确写着「**不要**在条目里写 `npm:`，npm 映射由 registry 采集」，
 因此 PR #21280 保持原样；其 `probe-npm.mjs` 在下一轮探测时自动把
-`https://github.com/MEALSEA/prompt-enhance` 映射到 `@mealsea/dsh-prompt-enhance`，
+`https://github.com/MEALSEA/dsh-prompt-enhance` 映射到 `@mealsea/dsh-prompt-enhance`，
 市场卡片会从「Release tarball 安装」升级为「npm 安装」。
 
 需要人工确认的只有一件事：PR 的 `check` 作业转绿（仓库需创建满 1 天，该检查会自行重跑）。

@@ -1,5 +1,5 @@
 /**
- * Prompt improve — Client 半（单文件、纯 JS、无构建、无第三方依赖）。
+ * Improve prompt — Client 半（单文件、纯 JS、无构建、无第三方依赖）。
  *
  * 职责：
  *  1. 在输入框卡片底部工具行里（权限控件右侧）挂一枚 28px 芯片；
@@ -793,7 +793,7 @@ window.__ModuleLoader__.load({
     const EN_NESTED = {
       trigger: { label: 'Improve prompt', tip: { empty: 'Type something first', busy: 'Sending — try again in a moment', chips: 'Draft has reference chips that a rewrite would drop' } },
       panel: {
-        title: 'Prompt improve',
+        title: 'Improve prompt',
         channel: { rules: 'Local rules', model: 'Model' },
         status: { loading: 'Improving…' },
         retryModel: 'Retry with model',
