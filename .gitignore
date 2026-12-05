@@ -2,6 +2,7 @@
 node_modules/
 dist/
 build/
+.pkg/
 
 # 本地调试/预览/发布产物
 .preview/
@@ -9,7 +10,7 @@ build/
 .stage/
 .verify/
 .dl/
-*.log
+.ref/
 
 # 编辑器与系统
 .DS_Store

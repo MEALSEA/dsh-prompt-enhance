@@ -1,5 +1,7 @@
 # 提示词增强 · prompt-enhance
 
+**中文** · [English](./README.en.md)
+
 [![CI](https://github.com/MEALSEA/prompt-enhance/actions/workflows/ci.yml/badge.svg)](https://github.com/MEALSEA/prompt-enhance/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![release](https://img.shields.io/github/v/release/MEALSEA/prompt-enhance)](https://github.com/MEALSEA/prompt-enhance/releases)
@@ -42,14 +44,15 @@
 
 ## 安装
 
-1. 把本仓库放到本机任意目录（下文记作 `<repo>`）。
-2. 在 DSH 的 Plugin Manager 里安装这个 bundle：`install_bundle`，target 传 **`<repo>` 的绝对路径**（需要审批，影响整个 profile）。
+1. 从 [Release](https://github.com/MEALSEA/prompt-enhance/releases/latest) 下载预构建包 `prompt-enhance-*.tgz`（market/插件管理器可直接安装）。
+2. 或把本仓库放到本机任意目录（下文记作 `<repo>`）走本地 bundle 安装。
+3. 在 DSH 的 Plugin Manager 里安装这个 bundle：`install_bundle`，target 传 **`<repo>` 的绝对路径**（需要审批，影响整个 profile）。
    - 也可以从 [Releases](https://github.com/MEALSEA/prompt-enhance/releases) 下载发布包（`prompt-enhance-*.tgz` / 源码压缩包），解压后把解压目录的绝对路径传给 `install_bundle`。
    - 也可以手动在 profile 的 bundle 依赖里指向该目录，但官方推荐用 Plugin Manager，避免手改 profile。
-3. 装好后刷新页面即可看到工具行里的「优化提示词」芯片。
-4. 之后若只改了 `index.js`（Host 半），在 Plugin Manager 里把 `include:prompt-enhance` 禁用再启用即可重新装载，无需重启 DSH。
+4. 装好后刷新页面即可看到工具行里的「优化提示词」芯片。
+5. 之后若只改了 `index.js`（Host 半），在 Plugin Manager 里把 `include:prompt-enhance` 禁用再启用即可重新装载，无需重启 DSH。
 
-> 说明：本插件以本地 bundle 形式安装，不发布到 npm；`package.json` 的 `files` 只声明运行时需要的文件。
+> 说明：仓库 `package.json` 是 `@local/prompt-enhance`，作为本地 bundle 分发；`scripts/publish.mjs` 可把同一批文件暂存为 npm 包 `@mealsea/dsh-prompt-enhance`，但发布需要带 2FA 绕过的 granular token（本机 token 无此权限，当前未发布）。
 
 ## 使用
 
@@ -134,9 +137,9 @@ node test/smoke.mjs     # Client 半：包元数据、槽位注册、渲染、�
    git archive --format=zip --prefix=prompt-enhance-1.0.1/ -o dist/prompt-enhance-1.0.1.zip HEAD
    ```
 
-5. 发布：`gh release create v1.0.1 dist/prompt-enhance-1.0.1.tgz dist/prompt-enhance-1.0.1.zip --notes-file <说明>`。
+5. 发布 GitHub Release：`gh release create v1.0.1 dist/prompt-enhance-1.0.1.tgz dist/prompt-enhance-1.0.1.zip --notes-file <说明>`。
 
-> 本包名为 `@local/prompt-enhance` 且 `private: true`，只作为 DSH 本地 bundle 分发，**不在 npm registry 发布**；`.tgz` 用 `package/` 前缀打包，可直接 `npm i ./prompt-enhance-1.0.1.tgz` 或解压后交给 `install_bundle`。
+> 仓库清单保持 `@local/prompt-enhance` + `private: true`（供本地路径安装）；`node scripts/publish.mjs` 会生成 npm 包 `@mealsea/dsh-prompt-enhance`，发布需 2FA 凭据。`.tgz` 用 `package/` 前缀打包，可直接 `npm i ./prompt-enhance-1.0.1.tgz` 或解压后交给 `install_bundle`。
 
 ## 版本记录
 
