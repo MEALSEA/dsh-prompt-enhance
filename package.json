@@ -43,7 +43,8 @@
     "README.md",
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
-    "test"
+    "test",
+    "CHANGELOG.md"
   ],
   "dsh": {
     "bundle": {
