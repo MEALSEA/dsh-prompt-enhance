@@ -6,6 +6,11 @@
 
 首个公开版本。
 
+### 发布
+
+- npm：`@mealsea/dsh-prompt-enhance@1.0.0`（2026-12-05 通过 staged publishing 发布并审批；`dist.integrity` 见 `docs/RELEASE.md`）。
+- GitHub Release：`v1.0.0`（预构建 `prompt-enhance-1.0.0.tgz` / `.zip`）。
+
 ### 新增
 
 - 输入框工具行的「✨ 优化提示词」芯片；点开先进入**确认态**（不调用模型、不产生 token），点「开始优化」才发起改写。

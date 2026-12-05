@@ -1,7 +1,13 @@
 # 分阶段发布手册（npm + GitHub + Catalog）
 
-本文件把「发布」拆成可单独审批、可单独回滚的阶段。当前只完成了**阶段 0（预检）**；
-阶段 1 是唯一会写入 registry 的一步，需要你明确批准。
+**当前状态（2026-12-05 更新）：1.0.0 已发布到 npm，阶段 1、2 完成。**
+
+- npm：`@mealsea/dsh-prompt-enhance@1.0.0`（`dist-tags.latest`），staged id `396ef527-93b6-4b6d-99c2-6782961943af` 于 15:46:37 创建、15:51:18 审批发布，随后 stage 记录被消费（`npm stage list` 为空属正常）。
+- 制品：15 files / 114807 B / `sha256=95b9a63520f07be17af5792e1215fad8d20b22466a8aaf343062f0b94a7107c2`、`shasum=27c303ed0656361fa1526240e3f2e0e579df0604`；`node scripts/publish.mjs verify` 已通过（tarball 与 `dist.integrity` 一致）。
+- npm 会为 staged publishing 保留一个 `0.0.0-stage` 占位版本（说明为 "Temporary package placeholder for staged publishing"），不要对外引用；`latest` 指向 `1.0.0`。
+- 注意：发布出去的制品是**暂存时刻的 15 文件版本**；此后仓库 `docs/` 有新增（`RELEASE.md`、`AUDIT-1.0.0.md`），两者不同源但不影响运行时。
+
+本文件把「发布」拆成可单独审批、可单独回滚的阶段。阶段 1 是唯一会写入 registry 的一步。
 
 - 仓库：<https://github.com/MEALSEA/prompt-enhance>
 - 发布名：`@mealsea/dsh-prompt-enhance`
@@ -34,18 +40,23 @@ node scripts/publish.mjs check
 
 ## 1. 发布到 npm（唯一不可逆步骤）
 
-前置条件（二选一）：
-
-- `.npmrc` 里的 token 在 `npm token list --json` 中显示 `"bypass_2fa": true`；或
-- 你提供一次 TOTP 验证码（30 秒有效），用 `--otp` 传入。
+推荐 **staged publishing**：上传不要求 token 具备 2FA 绕过，把 proof-of-presence 推迟到 approve。
 
 ```bash
-node scripts/publish.mjs publish            # 或：node scripts/publish.mjs publish --otp=123456
+node scripts/publish.mjs check                 # 预检（见阶段 0）
+npm stage publish .pkg --access public --tag latest
+npm stage list                                 # 取 stage id，确认 status
+npm stage approve <stage-id>                   # 需要 OTP，或打开 npm 打印的浏览器链接
+node scripts/publish.mjs verify                # 阶段 2
 ```
 
-成功输出：`published @mealsea/dsh-prompt-enhance@1.0.0`。
+要点：
 
-**审批点 B**：执行前由你确认「token 已具备 2FA 绕过」或「提供 OTP」。
+- `approve` 必须由账号持有人完成 2FA（CLI 会打印 `https://www.npmjs.com/auth/cli/...`；也可用 `--otp=<6位>`）。
+- **stage 之后尽快 approve**：本仓库第一次尝试时，stage 记录在 approve 后才被消费；期间任何 `docs/` 改动都会让制品 hash 变化（见 `docs/AUDIT-1.0.0.md` B2）。
+- 备选：token 若具备 `bypass_2fa: true`，可直接 `node scripts/publish.mjs publish`。
+
+**审批点 B**：由账号持有人完成 approve（本次已执行：15:46:37 stage → 15:51:18 published）。
 
 ---
 

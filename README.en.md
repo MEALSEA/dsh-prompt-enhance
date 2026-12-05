@@ -44,12 +44,13 @@ Composer tool row:  [+] [permissions] [Sparkles Improve prompt]        [model v]
 
 ## Install
 
-1. Grab the prebuilt `prompt-enhance-*.tgz` from the [latest release](https://github.com/MEALSEA/prompt-enhance/releases/latest) and run `dsh plugin add ./prompt-enhance-*.tgz`; or extract it and point `install_bundle` at the extracted directory.
-2. Or place this repository anywhere on disk (called `<repo>` below) and install the bundle from the DSH Plugin Manager: `install_bundle` with the **absolute path** of `<repo>` (needs approval; affects the whole profile).
+1. **npm (recommended)**: `dsh plugin add @mealsea/dsh-prompt-enhance@1.0.0` ([package page](https://www.npmjs.com/package/@mealsea/dsh-prompt-enhance)).
+2. Grab the prebuilt `prompt-enhance-*.tgz` from the [latest release](https://github.com/MEALSEA/prompt-enhance/releases/latest) and run `dsh plugin add ./prompt-enhance-*.tgz`; or extract it and point `install_bundle` at the extracted directory.
+3. Or place this repository anywhere on disk (called `<repo>` below) and install the bundle from the DSH Plugin Manager: `install_bundle` with the **absolute path** of `<repo>` (needs approval; affects the whole profile).
    - You can also download a release asset (`prompt-enhance-*.tgz` or the source zip) and pass the extracted directory's absolute path to `install_bundle`.
    - Editing the profile's bundle dependency by hand works too, but Plugin Manager is the supported path.
-3. Refresh the page and the **Improve prompt** chip appears in the composer tool row.
-4. If you only change `index.js` (the host half) afterwards, disable and re-enable `include:prompt-enhance` in the Plugin Manager to reload it; a full DSH restart is not required.
+4. Refresh the page and the **Improve prompt** chip appears in the composer tool row.
+5. If you only change `index.js` (the host half) afterwards, disable and re-enable `include:prompt-enhance` in the Plugin Manager to reload it; a full DSH restart is not required.
 
 ## Usage
 
@@ -135,9 +136,19 @@ Current assertion counts: `host` 56, `smoke` 201. The tests never touch a real b
    ```
 
 5. Publish the GitHub release: `gh release create v1.0.1 dist/prompt-enhance-1.0.1.tgz dist/prompt-enhance-1.0.1.zip --notes-file <notes>`.
-6. Optionally publish to npm: `node scripts/publish.mjs` stages the runtime files and rewrites the manifest as `@mealsea/dsh-prompt-enhance`; publishing needs a granular token with 2FA bypass (`E403` otherwise), which this project has not used yet.
+6. Publish to npm with staged publishing (no 2FA token flag needed for the upload; approval needs 2FA):
 
-> The repository manifest stays `@local/prompt-enhance` with `private: true` because it is also installed as a local path bundle; `scripts/publish.mjs` produces the npm-shaped artifact under the public name when a 2FA-capable token is available.
+   ```bash
+   node scripts/publish.mjs check          # preflight: manifest, patch name, files, secrets
+   node scripts/publish.mjs stage          # optional: inspect the tarball in dist/
+   npm stage publish .pkg --access public --tag latest
+   npm stage approve <stage-id>            # needs OTP or the browser link npm prints
+   node scripts/publish.mjs verify         # registry metadata + tarball integrity
+   ```
+
+   Staged versions expire; approve promptly after staging.
+
+> The repository manifest stays `@local/prompt-enhance` with `private: true` because it is also installed as a local path bundle; `scripts/publish.mjs` produces the npm-shaped artifact under `@mealsea/dsh-prompt-enhance` and rewrites the bundle patch to that name. npm has `1.0.0` published on 2026-12-05.
 
 ## Changelog
 

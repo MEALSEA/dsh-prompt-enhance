@@ -1,8 +1,10 @@
 # 发布前检查报告（1.0.0 / staged npm）
 
-- 检查时间：2026-12-05 23:5x（Asia/Shanghai）
+- 检查时间：2026-12-05 23:5x（Asia/Shanghai）；**24:0x 复核更新**
 - 检查人：DSH agent（只读检查；未执行任何不可逆操作）
-- 当前结论：**本地制品可发布；npm 未发布成功（staging 记录已消失）；catalog PR 除"仓库年龄"外全部通过。**
+- 当前结论：**npm `1.0.0` 已发布并通过 integrity 校验；本地制品可发布；catalog PR 仅剩"仓库年龄"门禁（约 22h 自动转绿）。**
+
+> 复核更正：本文初稿判定"staging 记录消失、发布未完成"有误。实际上 `1.0.0` 于 **15:51:18** 被 approve 并发布，stage 记录随即被消费（`npm stage list` 变空、`stage view` 404 都属正常）。`npm view` 当时返回 404 是因为查询发生在发布前；现在 registry 返回 200、`dist-tags.latest=1.0.0`。
 
 ---
 
@@ -36,19 +38,19 @@
 | A4 | 测试 | ✅ | host 56 项、smoke 201 项通过 |
 | B1 | 预检脚本 | ✅ | `check passed: manifest, patch name, files, exports and secret scan` |
 | B2 | 制品规模 | ⚠️ 已变化 | 首次（staged 那次）`15 files / 114807 B / sha256 95b9a635…`；加入 `docs/RELEASE.md` 后 `16 files / 117113 B / sha256 770c5fe9…`；再加入本报告后 `17 files / 120129 B / sha256 740df07f…`——**每改一次 `docs/`，制品 hash 就变，staged 的内容随即过期** |
-| C1 | staging 记录 | ❌ 消失 | `npm stage list` → `No staged packages found.`；`npm stage view 396ef527-…` 与 `download` 均 `E404`（staged version not found） |
-| C2 | registry 可见性 | ❌ 未发布 | `npm view @mealsea/dsh-prompt-enhance version` → `E404` |
+| C1 | staging 记录 | ✅ 已消费 | 15:46:37 stage（id `396ef527-…`）→ 15:51:18 approve 发布；之后 `npm stage list` 为空、`stage view` 404 均属正常 |
+| C2 | registry 可见性 | ✅ 已发布 | 直接查 registry：`http=200`，`name=@mealsea/dsh-prompt-enhance`，`dist-tags={"latest":"1.0.0"}`，`versions=0.0.0-stage,1.0.0`，`modified=15:51:19`；`publish.mjs verify` 通过（下载 tarball、sha512 与 `dist.integrity` 一致、解包后 `cordis.patch.yml` 名为公共包名） |
 | D1 | Release 资产可下载 | ✅ | `curl -I -L` → `http=200`（重定向到 release-assets.githubusercontent.com） |
 | E1 | PR 结构 | ✅ | diff 仅 7 行新增条目文件 |
 | E2 | PR 可合并 | ✅ | `mergeable=MERGEABLE`，`check` 作业 `SUCCESS` |
 | E3 | Submission gate | ⚠️ 非我方问题 | check-run summary：`repository is 0.1 days old (needs 1) — … should clear in about 22h`（该 run 的 headBranch 为 `main`，仓库级门禁，其他 PR 同时段同样失败） |
-| F1 | README 发布说明 | ❌ 过时 | `README.md:55/:142`、`README.en.md:138/:140` 仍写"发布需要带 2FA 绕过的 token / 当前未发布" |
-| F2 | RELEASE.md 阶段 1 | ❌ 缺步骤 | 只写了 `publish`/`--otp`，未写 `npm stage publish` + `npm stage approve`，也未写"staged 记录会消失/需尽快 approve" |
-| F3 | CHANGELOG | ⚠️ 缺一条 | 无 "Published to npm"（尚未发布，可等完成后补） |
+| F1 | README 发布说明 | ✅ 已修正 | 两份 README 安装段新增 `dsh plugin add @mealsea/dsh-prompt-enhance@1.0.0`，并删除"未发布/需 bypass token"的旧描述 |
+| F2 | RELEASE.md 阶段 1 | ✅ 已修正 | 顶部补"已发布"状态与制品 hash；阶段 1 改为 `npm stage publish` + `npm stage approve` + `verify` 流程与"尽快 approve"注意 |
+| F3 | CHANGELOG | ✅ 已补 | `1.0.0` 新增「发布」小节：npm 包名、staged 发布、GitHub Release 资产 |
 
 ## 四、发现的问题（按优先级）
 
-1. **P0 — staging 记录消失且制品已过期。** 15:46:37 暂存成功（id `396ef527-93b6-4b6d-99c2-6782961943af`，status `validating`），约 5 分钟后 `list/view/download` 全部 404。期间我执行过一次 `npm stage approve`（返回 `EOTP` 并给出浏览器认证链接），无法确认是否与消失相关。**处理**：用当前 HEAD 重新 `stage publish`，随即完成 approve，不再留窗口；同时把制品 sha256 固化进 `docs/RELEASE.md`。
+1. **P0 — 已解决：staging → approve 已闭环。** 15:46:37 暂存成功（id `396ef527-93b6-4b6d-99c2-6782961943af`，status `validating`），15:51:18 由 approve 发布为 `1.0.0`；npm 在 staged publishing 期间会创建一个 `0.0.0-stage` 占位版本（描述为 "Temporary package placeholder for staged publishing"），不要对外引用。**教训**：stage 与 approve 之间不要改 `docs/`，否则制品 hash 变化导致暂存内容过期（见 B2）。
 2. **P1 — 文档与事实不符。** 已确定可行的路径是「staged publish（无需 2FA 绕过）+ approve（需要 2FA）」，README/RELEASE 仍按"直发需要 bypass token"叙述。**处理**：发布成功后一次性改 README.md、README.en.md、docs/RELEASE.md、CHANGELOG。
 3. **P2 — tag 落后 HEAD。** 不影响 npm 制品内容（运行时零差异），但 Release 资产与 HEAD 文档不同源。**处理**：不移动已发布 tag；在 Release 说明里注明制品基于 `172d37c`。
 4. **P2 — `docs/` 进入 npm 包导致制品漂移。** 每次改文档 hash 都变（本轮已发生两次），staged 版本随之失效。**处理**：发布窗口内冻结 `docs/`；或从 `publish.mjs` 的拷贝清单中去掉 `docs/`（包内仍保留 `docs/DETAIL.md` 供插件详情页，见 `meta.detail`），发布后再补文档。
@@ -70,4 +72,5 @@ curl -sI -L -o /dev/null -w '%{http_code}\n' https://github.com/MEALSEA/prompt-e
 gh pr view 21280 --repo awesome-dsh-plugin/awesome-dsh-plugin --json state,mergeable,statusCheckRollup
 ```
 
-- 待你审批的修复（本次未执行）：①重新 staged publish 并 approve；②发布成功后同步 F1/F2/F3 的文档；③在 RELEASE.md 固化新制品 sha256。
+- 已完成的修复：①npm `1.0.0` 已发布并校验通过；②README / README.en / CHANGELOG / RELEASE.md 已按"staged publishing + 已发布"同步；③`docs/RELEASE.md` 顶部已固化制品 sha256/shasum 与 stage id。
+- 仍待处理：①catalog `Submission gate` 等仓库满 1 天（约 22h，自动转绿）；②若希望 npm 制品包含最新 `docs/`，需发 `1.0.1`（本次未发）。
