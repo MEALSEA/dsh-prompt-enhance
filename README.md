@@ -120,6 +120,24 @@ node test/smoke.mjs     # Client 半：包元数据、槽位注册、渲染、�
 - 改写请求只发往 DSH Host 的同源路由，由 DSH 用你配置的模型服务完成；草稿内容不会离开 DSH 的既有链路。
 - 设置与模型选择只存在本机 `localStorage`。
 
+## 发布新版本（维护者）
+
+1. 修改 `package.json` 的 `version`，在 `CHANGELOG.md` 顶部加一节。
+2. 本地跑 `node test/host.mjs` 与 `node test/smoke.mjs`，并确认 CI 绿。
+3. 提交后打标签：`git tag -a v1.0.1 -m "v1.0.1"` → `git push origin v1.0.1`。
+4. 打发布包（与 Release 资产一致）：
+
+   ```bash
+   rm -rf .stage dist && mkdir -p .stage/package dist
+   # 把 package.json 的 files 里声明的文件复制进 .stage/package
+   tar -czf dist/prompt-enhance-1.0.1.tgz -C .stage package
+   git archive --format=zip --prefix=prompt-enhance-1.0.1/ -o dist/prompt-enhance-1.0.1.zip HEAD
+   ```
+
+5. 发布：`gh release create v1.0.1 dist/prompt-enhance-1.0.1.tgz dist/prompt-enhance-1.0.1.zip --notes-file <说明>`。
+
+> 本包名为 `@local/prompt-enhance` 且 `private: true`，只作为 DSH 本地 bundle 分发，**不在 npm registry 发布**；`.tgz` 用 `package/` 前缀打包，可直接 `npm i ./prompt-enhance-1.0.1.tgz` 或解压后交给 `install_bundle`。
+
 ## 版本记录
 
 见 [CHANGELOG.md](CHANGELOG.md)。
