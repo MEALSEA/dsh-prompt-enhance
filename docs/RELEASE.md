@@ -1,9 +1,9 @@
 # 分阶段发布手册（npm + GitHub + Catalog）
 
-**当前状态（2026-12-06 更新）：`1.1.0` 已暂存到 npm（staged），等待账号持有人 2FA 审批；`dist-tags.latest` 仍为 `1.0.1`。**
+**当前状态（2026-12-06 更新）：`1.1.0` 已发布到 npm，`dist-tags.latest = 1.1.0`；GitHub Release `v1.1.0` 已创建。**
 
 - npm：`@mealsea/dsh-prompt-enhance`。
-  - `1.1.0`：staged id `d34447a5-7e88-4a0d-a01d-58e53e2886a6`（2026-12-06 15:49 创建，23 files / 382.3 kB / unpacked 773.6 kB / `shasum=a966d1a6dd2736388aff2467b51c0863d500f7a0`）；对应 GitHub Release `v1.1.0` 资产 `dist/mealsea-dsh-prompt-enhance-1.1.0.tgz`（382,669 B / `sha256=6b1008122ab795384e34df7bf571a4dc41a6fe8c47f63beef822af0897b9f54e`）。审批后执行 `node scripts/publish.mjs verify 1.1.0` 复核 registry，再把 `integrity`/发布时间补记到本节。内容：只读工作区感知、`/` 命令语义、语义 diff、悬浮位置、设置项 `awareness/contextTokens/contextLines/contextFiles`、`docs/dev/` 两份设计文档。
+  - `1.1.0`：staged id `d34447a5-7e88-4a0d-a01d-58e53e2886a6`（2026-12-06 15:49 创建）、2026-12-06 16:02 前后审批发布；23 files / 382,346 B（unpacked 773,574 B）/ `shasum=a966d1a6dd2736388aff2467b51c0863d500f7a0`、`integrity=sha512-syXsCVvJsZLFWVTkSJk4Tpfatd3xKBTE0KK7s32tqQpUaQd9yqD7WYus+FJhx/0P11dJAuBLS03McxCDpLcHKw==`；`node scripts/publish.mjs verify 1.1.0` 通过（382346 B，解包后 patch name 正确）。GitHub Release `v1.1.0` 资产为稍后构建的 `dist/mealsea-dsh-prompt-enhance-1.1.0.tgz`（382,669 B / `sha256=6b1008122ab795384e34df7bf571a4dc41a6fe8c47f63beef822af0897b9f54e`），与 npm 制品只差新增的 `docs/report-2026-12-06-awareness.md` 与 `docs/RELEASE.md` 文本。内容：只读工作区感知、`/` 命令语义、语义 diff、悬浮位置、设置项 `awareness/contextTokens/contextLines/contextFiles`、`docs/dev/` 两份设计文档。
   - `1.0.0`：staged id `396ef527-93b6-4b6d-99c2-6782961943af` 于 15:46:37 创建、15:51:18 审批发布；15 files / 114807 B / `sha256=95b9a63520f07be17af5792e1215fad8d20b22466a8aaf343062f0b94a7107c2`、`shasum=27c303ed…`。
   - `1.0.1`：staged id `34f37190-7e82-4f5a-a224-9f1724f843a2` 于 16:01:05 创建、16:05 前后审批发布；17 files / 121730 B / `sha256=780f6b8cda63fb596acabd799cc137046d68f78a586e6d020a52cc8e2a243170`、`shasum=9e436e63…`。与 `1.0.0` 相比运行时文件不变，仅补 `docs/RELEASE.md`、`docs/AUDIT-1.0.0.md` 与版本号。
 - 三次发布均用 `node scripts/publish.mjs verify <version>` 复核：tarball 与 `dist.integrity` 一致。
