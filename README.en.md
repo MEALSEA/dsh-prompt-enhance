@@ -60,7 +60,7 @@ The plugin settings page, opened from the gear in the panel footer and also moun
 
 ## Install
 
-1. **npm (recommended)**: `dsh plugin add @mealsea/dsh-prompt-enhance@1.0.1` ([package page](https://www.npmjs.com/package/@mealsea/dsh-prompt-enhance)).
+1. **npm (recommended)**: `dsh plugin add @mealsea/dsh-prompt-enhance@1.1.0` ([package page](https://www.npmjs.com/package/@mealsea/dsh-prompt-enhance)).
    - The same artifact is mirrored to [GitHub Packages](https://github.com/MEALSEA/dsh-prompt-enhance/pkgs/npm/dsh-prompt-enhance) (installing from there needs a GitHub token; npmjs is the everyday path).
 2. Grab the prebuilt `prompt-enhance-*.tgz` from the [latest release](https://github.com/MEALSEA/dsh-prompt-enhance/releases/latest) and run `dsh plugin add ./prompt-enhance-*.tgz`; or extract it and point `install_bundle` at the extracted directory.
 3. Or place this repository anywhere on disk (called `<repo>` below) and install the bundle from the DSH Plugin Manager: `install_bundle` with the **absolute path** of `<repo>` (needs approval; affects the whole profile).
@@ -172,7 +172,7 @@ Current assertion counts: `host` 140, `smoke` 271. The tests never touch a real 
 
    Staged versions expire; approve promptly after staging.
 
-> The repository manifest stays `@local/prompt-enhance` with `private: true` because it is also installed as a local path bundle; `scripts/publish.mjs` produces the npm-shaped artifact under `@mealsea/dsh-prompt-enhance` and rewrites the bundle patch to that name. npm currently has `1.0.1` published (2026-12-05); it carries identical runtime files to `1.0.0` plus the latest docs.
+> The repository manifest stays `@local/prompt-enhance` with `private: true` because it is also installed as a local path bundle; `scripts/publish.mjs` produces the npm-shaped artifact under `@mealsea/dsh-prompt-enhance` and rewrites the bundle patch to that name. npm currently has `1.1.0` (2026-12-06), which adds read-only workspace awareness, `/` command semantics, semantic diff and hover positions.
 
 ## Changelog
 

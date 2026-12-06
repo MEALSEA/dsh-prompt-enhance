@@ -1,20 +1,21 @@
 # 分阶段发布手册（npm + GitHub + Catalog）
 
-**当前状态（2026-12-05 更新）：`1.0.1` 已发布到 npm，阶段 1、2 完成。**
+**当前状态（2026-12-06 更新）：`1.1.0` 已暂存到 npm（staged），等待账号持有人 2FA 审批；`dist-tags.latest` 仍为 `1.0.1`。**
 
-- npm：`@mealsea/dsh-prompt-enhance`，`dist-tags.latest = 1.0.1`。
+- npm：`@mealsea/dsh-prompt-enhance`。
+  - `1.1.0`：**已发布**（staged publishing，2026-12-06 审批）；23 files / 382.3 kB（unpacked 773.6 kB）/ `shasum=544aeb2ca1101a2c2c77c393a40e308de95dba8e`、`integrity=sha512-kkzP0yNUBD6YoiFRM0ExWe+zt3C/H9UEQ4Jag0oGLF+qj2puQqXGsvNfF0k9gTBdcVkqk5SNLb1R/EBFc4VURQ==`；本地同源 tarball `dist/mealsea-dsh-prompt-enhance-1.1.0.tgz` 382607 B / `sha256=a6c6f0042f1fbb7798e5405e804d26d7e9e789e1457efaee8f1ca9d44cd0cd55`（GitHub Release `v1.1.0` 资产）；`node scripts/publish.mjs verify 1.1.0` 通过。内容：只读工作区感知、`/` 命令语义、语义 diff、悬浮位置、设置项 `awareness/contextTokens/contextLines/contextFiles`、`docs/dev/` 两份设计文档。
   - `1.0.0`：staged id `396ef527-93b6-4b6d-99c2-6782961943af` 于 15:46:37 创建、15:51:18 审批发布；15 files / 114807 B / `sha256=95b9a63520f07be17af5792e1215fad8d20b22466a8aaf343062f0b94a7107c2`、`shasum=27c303ed…`。
   - `1.0.1`：staged id `34f37190-7e82-4f5a-a224-9f1724f843a2` 于 16:01:05 创建、16:05 前后审批发布；17 files / 121730 B / `sha256=780f6b8cda63fb596acabd799cc137046d68f78a586e6d020a52cc8e2a243170`、`shasum=9e436e63…`。与 `1.0.0` 相比运行时文件不变，仅补 `docs/RELEASE.md`、`docs/AUDIT-1.0.0.md` 与版本号。
-- 两次发布均用 `node scripts/publish.mjs verify <version>` 复核：tarball 与 `dist.integrity` 一致。
-- npm 会为 staged publishing 保留一个 `0.0.0-stage` 占位版本（说明为 "Temporary package placeholder for staged publishing"），不要对外引用；`latest` 指向 `1.0.1`。
+- 三次发布均用 `node scripts/publish.mjs verify <version>` 复核：tarball 与 `dist.integrity` 一致。
+- npm 会为 staged publishing 保留一个 `0.0.0-stage` 占位版本（说明为 "Temporary package placeholder for staged publishing"），不要对外引用。
 - 注意：发布出去的制品是**暂存时刻**的文件集合；此后仓库 `docs/` 若有新增，需再发一版才会进 npm 包。
-- `1.0.1` 只走阶段 1（npm）与阶段 2（校验）+ 文档更新：**没有新建 GitHub Release**；`v1.0.0` 的 Release 说明已补「从 npm 安装」与 integrity，`1.0.1` 打的是 git tag、无资产（运行时与 `v1.0.0` 相同）。
+- `1.1.0` 走阶段 1（npm）+ 阶段 2（校验），并新建 GitHub Release `v1.1.0`（携带 `dist/mealsea-dsh-prompt-enhance-1.1.0.tgz`）；`1.0.1` 只走阶段 1+2、无 Release；`v1.0.0` 的 Release 说明已补「从 npm 安装」与 integrity。
 
 本文件把「发布」拆成可单独审批、可单独回滚的阶段。阶段 1 是唯一会写入 registry 的一步。
 
 - 仓库：<https://github.com/MEALSEA/dsh-prompt-enhance>
 - 发布名：`@mealsea/dsh-prompt-enhance`
-- 版本：`1.0.1`（npm 版本号一旦发布不可复用）
+- 版本：`1.1.0`（npm 版本号一旦发布不可复用）
 - Catalog：`awesome-dsh-plugin/awesome-dsh-plugin` PR #21280（已开，无需因 npm 发布而改动，见阶段 4）
 
 ---

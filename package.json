@@ -1,6 +1,6 @@
 {
   "name": "@local/prompt-enhance",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "private": true,
   "description": "DeepSeek Harness plugin: one-click prompt improvement with preview-and-apply, model selection, theme and language aware.",
   "license": "MIT",

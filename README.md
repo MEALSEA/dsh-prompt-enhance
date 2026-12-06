@@ -60,7 +60,7 @@
 
 ## 安装
 
-1. **npm（推荐）**：`dsh plugin add @mealsea/dsh-prompt-enhance@1.0.1`（包页：<https://www.npmjs.com/package/@mealsea/dsh-prompt-enhance>）。
+1. **npm（推荐）**：`dsh plugin add @mealsea/dsh-prompt-enhance@1.1.0`（包页：<https://www.npmjs.com/package/@mealsea/dsh-prompt-enhance>）。
    - 同一制品也发布在 [GitHub Packages](https://github.com/MEALSEA/dsh-prompt-enhance/pkgs/npm/dsh-prompt-enhance)（需 GitHub token 才能安装，日常用 npmjs 即可）。
 2. 预构建包：从 [Release](https://github.com/MEALSEA/dsh-prompt-enhance/releases/latest) 下载 `prompt-enhance-*.tgz`，`dsh plugin add ./prompt-enhance-*.tgz` 安装；或解压后用 `install_bundle` 指向解压目录。
 3. 或把本仓库放到本机任意目录（下文记作 `<repo>`）走本地 bundle 安装。
@@ -70,7 +70,7 @@
 5. 装好后刷新页面即可看到工具行里的「优化提示词」芯片。
 6. 之后若只改了 `index.js`（Host 半），在 Plugin Manager 里把 `include:prompt-enhance` 禁用再启用即可重新装载，无需重启 DSH。
 
-> 说明：仓库 `package.json` 是 `@local/prompt-enhance`（供本地路径安装）；npm 制品由 `node scripts/publish.mjs` 构建，发布时会把 `cordis.patch.yml` 里的包名改写为 `@mealsea/dsh-prompt-enhance`。npm 上当前版本为 `1.0.1`（2026-12-05 发布，`sha512` 见 `docs/RELEASE.md`）。
+> 说明：仓库 `package.json` 是 `@local/prompt-enhance`（供本地路径安装）；npm 制品由 `node scripts/publish.mjs` 构建，发布时会把 `cordis.patch.yml` 里的包名改写为 `@mealsea/dsh-prompt-enhance`。npm 上最新版本为 `1.1.0`（2026-12-06 发布，`sha512` 见 `docs/RELEASE.md`）。
 
 ## 使用
 
@@ -174,7 +174,7 @@ node test/smoke.mjs     # Client 半：包元数据、槽位注册、渲染、�
 
    暂存版本有有效期，stage 之后要尽快 approve。
 
-> 仓库清单保持 `@local/prompt-enhance` + `private: true`（供本地路径安装）；`node scripts/publish.mjs` 会生成 npm 包 `@mealsea/dsh-prompt-enhance` 并把 bundle patch 改名为该公共包名。npm 上当前版本为 `1.0.1`（2026-12-05，与 `1.0.0` 运行时文件相同，仅补最新文档）。`.tgz` 用 `package/` 前缀打包，可直接 `npm i ./prompt-enhance-<version>.tgz` 或解压后交给 `install_bundle`。
+> 仓库清单保持 `@local/prompt-enhance` + `private: true`（供本地路径安装）；`node scripts/publish.mjs` 会生成 npm 包 `@mealsea/dsh-prompt-enhance` 并把 bundle patch 改名为该公共包名。npm 上最新版本为 `1.1.0`（2026-12-06，新增只读工作区感知、`/` 命令语义、语义 diff 与悬浮位置）。`.tgz` 用 `package/` 前缀打包，可直接 `npm i ./prompt-enhance-<version>.tgz` 或解压后交给 `install_bundle`。
 
 ## 版本记录
 
