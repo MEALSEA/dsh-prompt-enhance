@@ -17,3 +17,6 @@ build/
 Thumbs.db
 .idea/
 .vscode/
+
+# 团队运行态（AgentTeams 会话数据，不入库）
+.agent-teams/

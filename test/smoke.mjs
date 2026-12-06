@@ -592,4 +592,267 @@ assert(atView.detectStart === 2 && atView.detectEnd === 7, '引用芯片前缀�
 const multi = analyzeDraft({ draft: '/goal 第一段\n第二段', phase: 'claimed', claimToken: '/goal ', occurrences: [] })
 assert(multi.detectStart === 2 && multi.detectEnd === 2 + '第一段\n第二段'.length, '多行正文的 detect 区间')
 
+// ---------------------------------------------------------------- 11. 工作区感知（client 侧）
+{
+  const T = api.__test__
+  const textOf = (n) => (
+    typeof n === 'string' || typeof n === 'number'
+      ? String(n)
+      : Array.isArray(n)
+        ? n.map(textOf).join('')
+        : n && n.children
+          ? n.children.map(textOf).join('')
+          : ''
+  )
+
+  // 11.1 设置默认值 / 白名单 / 三档预算
+  const defaults = T.normalizeSettings({})
+  assert(defaults.awareness === 'off', '工作区感知默认关闭')
+  assert(defaults.contextTokens === 800 && defaults.contextLines === 80 && defaults.contextFiles === 5, '上下文预算默认 800 / 80 / 5')
+  const legacy = T.normalizeSettings({ fontSize: 'compact' })
+  assert(legacy.fontSize === 'compact' && legacy.awareness === 'off' && legacy.contextTokens === 800 && legacy.contextLines === 80 && legacy.contextFiles === 5, '旧设置加载后感知字段回默认')
+  assert(T.normalizeSettings({ contextTokens: 500 }).contextTokens === 800, '非档位 token 值回落默认')
+  const enabled = T.normalizeSettings({ awareness: 'on', contextTokens: '1200', contextLines: '160', contextFiles: '8' })
+  assert(enabled.awareness === 'on' && enabled.contextTokens === 1200 && enabled.contextLines === 160 && enabled.contextFiles === 8, '开启后三个预算档位可读回')
+  assert(T.normalizeSettings({ awareness: 'yes' }).awareness === 'off', '非法开关回落 off')
+  assert(T.normalizeSettings({ contextTokens: 999 }).contextTokens === 800, '非法 token 档回落默认')
+  assert(T.normalizeSettings({ contextLines: 0 }).contextLines === 80, '非法行数档回落默认')
+  assert(T.normalizeSettings({ contextFiles: 9 }).contextFiles === 5, '非法文件数档回落默认')
+
+  // 新增文案必须 zh/en 成对且已摊平为点分 key
+  const newKeys = [
+    'settings.context.title', 'settings.context.enabledLabel', 'settings.context.enabledHint',
+    'settings.context.filesLabel', 'settings.context.files3', 'settings.context.files5', 'settings.context.files8',
+    'settings.context.linesLabel', 'settings.context.lines40', 'settings.context.lines80', 'settings.context.lines160',
+    'settings.context.tokensLabel', 'settings.context.tokens400', 'settings.context.tokens800', 'settings.context.tokens1200',
+    'panel.context.title', 'panel.context.file', 'panel.context.total', 'panel.context.workspace',
+    'panel.context.truncated', 'panel.context.skippedFiles', 'panel.context.empty',
+    'panel.context.source.live', 'panel.context.source.persisted',
+    'panel.context.skip.noSession', 'panel.context.skip.noWorkspace', 'panel.context.skip.searchFailed',
+    'panel.context.skip.readFailed', 'panel.context.skip.budgetExhausted',
+    'panel.context.error.awarenessDenied', 'panel.context.error.awarenessFailed',
+    'panel.diff.legend', 'panel.diff.legend.add', 'panel.diff.legend.del', 'panel.diff.legend.equal',
+    'panel.hover.position', 'panel.command.label',
+  ]
+  const missingCopy = newKeys.filter((key) => typeof dicts.zh[key] !== 'string' || typeof dicts.en[key] !== 'string')
+  assert(missingCopy.length === 0, '新增文案 zh/en 成对：' + missingCopy.join(','))
+
+  // 11.2 请求体：旧字段兼容 + 感知附件按需出现
+  assert(JSON.stringify(T.buildEnhanceBody('原文', 'zh', null, undefined)) === '{"text":"原文","locale":"zh"}', '无附件时请求体只含 text/locale')
+  const awareBody = T.buildEnhanceBody('原文', 'zh', null, {
+    sessionId: 's-1',
+    awareness: { enabled: true, maxFiles: 5, maxLinesPerFile: 80, maxTokens: 800 },
+    commandName: 'goal',
+  })
+  assert(awareBody.sessionId === 's-1' && awareBody.commandName === 'goal', '请求体透传 sessionId / commandName')
+  assert(JSON.stringify(awareBody.awareness) === '{"enabled":true,"maxFiles":5,"maxLinesPerFile":80,"maxTokens":800}', '请求体带感知预算')
+  assert(!('sessionId' in T.buildEnhanceBody('x', 'zh', null, { awareness: { enabled: false, maxFiles: 5, maxLinesPerFile: 80, maxTokens: 800 } })), '关闭感知时不为 sessionId 留空串')
+  const partialModel = T.buildEnhanceBody('x', 'zh', { provider: 'deepseek' }, undefined)
+  assert(!('provider' in partialModel) && !('model' in partialModel), '只有 provider 时不下发模型选择')
+  const fullModel = T.buildEnhanceBody('x', 'zh', { provider: 'deepseek', model: 'deepseek-chat' }, undefined)
+  assert(fullModel.provider === 'deepseek' && fullModel.model === 'deepseek-chat', 'provider + model 同时存在时下发模型选择')
+
+  // 11.3 enhance 把感知参数带进模型请求（HTTP 通道）
+  globalThis.location = { protocol: 'http:' }
+  let seenBody = null
+  globalThis.fetch = async (url, init) => {
+    seenBody = JSON.parse(init.body)
+    return { ok: true, status: 200, json: async () => ({ text: '增强后' }) }
+  }
+  await enhance({
+    text: '帮我写个函数',
+    mode: 'model',
+    locale: 'zh',
+    sessionId: 's-9',
+    awareness: { enabled: true, maxFiles: 3, maxLinesPerFile: 40, maxTokens: 400 },
+    commandName: 'plan',
+  })
+  assert(seenBody.sessionId === 's-9' && seenBody.commandName === 'plan', '模型请求带会话与命令名')
+  assert(JSON.stringify(seenBody.awareness) === '{"enabled":true,"maxFiles":3,"maxLinesPerFile":40,"maxTokens":400}', '模型请求带感知预算')
+  delete globalThis.location
+  globalThis.fetch = realFetch
+
+  // 11.4 commandName 只从 claim.name 解析
+  const namedCommand = analyzeDraft({
+    draft: '/goal 帮我改一下这段代码',
+    phase: 'claimed',
+    claimToken: '/goal ',
+    claimName: 'Goal',
+    occurrences: [{ offset: 0, length: 5 }],
+  })
+  assert(namedCommand.commandName === 'goal', '命令名从 claim.name 归一化')
+  const localizedToken = analyzeDraft({
+    draft: '/目标 帮我改一下这段代码',
+    phase: 'claimed',
+    claimToken: '/目标 ',
+    claimName: 'goal',
+    occurrences: [{ offset: 0, length: 3 }],
+  })
+  assert(localizedToken.kind === 'command' && localizedToken.commandName === 'goal', '本地化 token 存在时仍采用 claim.name=goal')
+  assert(analyzeDraft({
+    draft: '/目标 帮我改一下这段代码',
+    phase: 'claimed',
+    claimToken: '/目标 ',
+    claimName: '目标',
+    occurrences: [{ offset: 0, length: 3 }],
+  }).commandName === null, '本地化命令名保持 null（不猜 token）')
+  const tokenOnly = analyzeDraft({
+    draft: '/目标 帮我改一下这段代码',
+    phase: 'claimed',
+    claimToken: '/目标 ',
+    occurrences: [{ offset: 0, length: 3 }],
+  })
+  assert(tokenOnly.kind === 'command' && tokenOnly.commandName === null, '仅有本地化 token 时不猜成 目标')
+  assert(analyzeDraft({ draft: '帮我改一下这段代码', phase: 'plain', claimToken: '', occurrences: [] }).commandName === null, '普通草稿没有命令名')
+
+  // 11.5 响应归一化：坏形状静默丢弃，正文不受影响
+  const normalized = T.normalizeModelResult({
+    text: '正文',
+    context: {
+      enabled: true,
+      files: [
+        { path: 'lib/a.ts', startLine: 1, endLine: 80, lines: 80, tokens: 400, score: 0.9, absolutePath: 'D:/w/lib/a.ts' },
+        { path: '坏数据' },
+      ],
+      totalFiles: 1,
+      totalLines: 80,
+      totalTokens: 400,
+      budget: { maxFiles: 5, maxLinesPerFile: 80, maxTokens: 800 },
+      skippedFiles: 2,
+      truncated: true,
+      sessionId: 's-1',
+      workspaceRoot: 'D:/w',
+      source: 'live',
+    },
+    symbols: [
+      { name: 'foo', kind: 'function', file: 'lib/a.ts', line: 42 },
+      { name: 'bad', kind: 'text', file: 'x', line: 1 },
+    ],
+    command: { name: 'goal', description: '目标', source: 'registry' },
+  })
+  assert(normalized.text === '正文', '归一化保留增强文本')
+  assert(normalized.context.files.length === 1 && normalized.context.files[0].absolutePath === 'D:/w/lib/a.ts', '只保留合法文件并保留绝对路径')
+  assert(normalized.context.skippedFiles === 2 && normalized.context.truncated === true && normalized.context.source === 'live', '透传跳过数 / 截断 / 来源')
+  assert(normalized.symbols.length === 1 && normalized.symbols[0].line === 42, '过滤非法符号')
+  assert(normalized.command && normalized.command.source === 'registry', '保留合法命令描述')
+  const noContext = T.normalizeModelResult({ text: '正文', context: { enabled: 'yes' }, symbols: [{ name: '' }], command: { name: 1 } })
+  assert(!noContext.context && !noContext.symbols && !noContext.command && noContext.text === '正文', '坏形状静默丢弃且不影响文本')
+
+  // 11.6 语义 diff：token 级 LCS、空白折叠、超限降级
+  const semantic = T.computeSemanticDiff('使用 fooBar 函数', '使用 fooBaz 函数')
+  assert(semantic.mode === 'token', '短文本用 token 模式')
+  assert(semantic.hunks.some((h) => h.type === 'del' && h.text === 'fooBar'), '删除旧标识符')
+  assert(semantic.hunks.some((h) => h.type === 'add' && h.text === 'fooBaz'), '新增新标识符')
+  assert(semantic.hunks.some((h) => h.chinese === true), 'CJK hunk 带 chinese 标记')
+  const folded = T.computeSemanticDiff('a\t\tb', 'a b')
+  assert(folded.hunks.some((h) => h.type === 'del' && h.text === ' '), '连续空白折叠为一个空格')
+  assert(semantic.hunks.filter((h) => h.chinese).every((h) => /[\u2E80-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/.test(h.text)), 'chinese 标记只出现在含 CJK 的 hunk')
+  assert(semantic.hunks.find((h) => h.text === 'fooBar').chinese === undefined, '纯标识符 hunk 不带 chinese 标记')
+  const identDiff = T.computeSemanticDiff('const a = 1', 'const b = 1')
+  assert(identDiff.mode === 'token' && identDiff.hunks.some((h) => h.type === 'del' && h.text === 'a') && identDiff.hunks.some((h) => h.type === 'add' && h.text === 'b'), '标识符替换产生 del + add')
+  const same = T.computeSemanticDiff('const a = 1', 'const a = 1')
+  assert(same.hunks.length === 1 && same.hunks[0].type === 'equal' && same.hunks[0].text === 'const a = 1', '完全相同的非空文本只有一个 equal hunk')
+  const longBefore = Array.from({ length: 401 }, (_, i) => 'line' + i).join('\n')
+  const longAfter = longBefore + '\nextra'
+  const longDiff = T.computeSemanticDiff(longBefore, longAfter)
+  assert(longDiff.mode === 'line', '超过 400 token 退化为行级')
+  assert(longDiff.hunks.some((h) => h.type === 'equal' && h.text.split('\n').length === 401), '行级降级保留 401 行公共前缀')
+  assert(longDiff.hunks.some((h) => h.type === 'add' && h.text === 'extra'), '行级降级仍输出新增行')
+  assert(T.computeSemanticDiff('', '').hunks.length === 0, '空文本没有差异块')
+
+  // 11.7 悬浮匹配：整词、长名优先、seen 只给首个 title
+  const syms = [
+    { name: 'foo', kind: 'function', file: 'lib/a.ts', line: 1 },
+    { name: 'fooBar', kind: 'variable', file: 'lib/b.ts', line: 2 },
+    { name: 'bar', kind: 'text', file: 'lib/c.ts', line: 3 },
+  ]
+  const segments = T.matchSymbols('fooBar foo foobar', syms, new Set())
+  assert(segments.map((s) => s.text).join('') === 'fooBar foo foobar', '符号匹配不改变原文')
+  assert(segments[0].text === 'fooBar' && segments[0].first === true, '长名优先匹配且首个出现带头衔')
+  assert(segments.filter((s) => s.symbol && s.symbol.name === 'foo').length === 1, 'foo 不会被 fooBar 内部重复命中')
+  assert(segments.some((s) => !s.symbol && s.text.includes('foobar')), '大小写不同不算整词命中')
+  assert(!segments.some((s) => s.symbol && s.symbol.name === 'bar'), '文本类型符号不参与悬浮')
+  const tt = api.__test__.makeT((key) => key)
+  assert(T.positionLabel(tt, { file: 'src/index.js', line: 12 }) === '≈ src/index.js:12（附近 ±3 行）', '悬浮位置文案')
+  const collectSym = { name: 'collectContext', kind: 'function', file: 'lib/ctx.ts', line: 9 }
+  const cjkSegs = T.matchSymbols('把collectContext函数和 collectContext 再看一次', [collectSym], new Set())
+  const cjkHits = cjkSegs.filter((s) => s.symbol)
+  assert(cjkHits.length === 2 && cjkHits[0].first === true && cjkHits[1].first === false, '中文边界整词匹配且同一符号只首个带头衔')
+  assert(T.matchSymbols('collectContextExtra', [collectSym], new Set()).every((s) => !s.symbol), '后缀仍为标识符字符时不算整词')
+  const longSegs = T.matchSymbols('foobar', [
+    { name: 'foo', kind: 'function', file: 'a.ts', line: 1 },
+    { name: 'foobar', kind: 'function', file: 'b.ts', line: 2 },
+  ], new Set())
+  assert(longSegs.length === 1 && longSegs[0].symbol.name === 'foobar' && longSegs[0].text === 'foobar', '长名 foobar 优先于 foo')
+  T.updateSettings({ language: 'en' })
+  assert(T.positionLabel(T.makeT((key) => key), { file: 'src/index.js', line: 12 }) === '≈ src/index.js:12 (±3 lines)', '英文悬浮位置文案')
+  T.updateSettings({ language: 'auto' })
+
+  // 11.8 SymbolText / SemanticDiff 渲染：只加标记，不改文本
+  const symTree = T.SymbolText({ text: '调用 fooBar', symbols: syms, seen: new Set(), labelOf: (s) => T.positionLabel(tt, s) })
+  assert(textOf(symTree) === '调用 fooBar', '悬浮包裹不改变文本内容')
+  const symSpan = expand(symTree).find((n) => n.props && n.props.className === 'pe-sym')
+  assert(symSpan && String(symSpan.props.title).includes('lib/b.ts:2'), '悬浮 span 带位置提示')
+  assert(symSpan.props['aria-label'] === symSpan.props.title, '悬浮 span 带 aria-label')
+  const diffTree = T.SemanticDiff({ before: '使用 fooBar 函数', after: '使用 fooBaz 函数', symbols: syms, labelOf: () => '' })
+  const diffNodes = expand(diffTree)
+  assert(diffNodes.some((n) => n.props && String(n.props.className).includes('pe-diff-add')), '新增片段高亮')
+  assert(diffNodes.some((n) => n.props && String(n.props.className).includes('pe-diff-del')), '删除片段可见')
+  const addHunk = diffNodes.find((n) => n.props && String(n.props.className).includes('pe-diff-add'))
+  assert(addHunk && addHunk.children[0] && addHunk.children[0].props.text === 'fooBaz', '新增片段只包含新文本')
+  const repeatTree = T.SymbolText({
+    text: 'foo foo',
+    symbols: [{ name: 'foo', kind: 'function', file: 'lib/a.ts', line: 1 }],
+    seen: new Set(),
+    labelOf: (s) => T.positionLabel(tt, s),
+  })
+  const repeatSpans = expand(repeatTree).filter((n) => n.props && String(n.props.className).startsWith('pe-sym'))
+  assert(repeatSpans.length === 2 && repeatSpans[0].props.className === 'pe-sym' && String(repeatSpans[1].props.className).includes('pe-sym-repeat'), '同一符号第二次出现加 repeat 类')
+  assert(repeatSpans[0].props.title && !repeatSpans[1].props.title, '同一符号仅首个带 title')
+  const resText = '使用 fooBaz 函数'
+  const writePlan = planWrite({ text: '使用 fooBar 函数', rev: 3, view: { kind: 'plain' } }, resText)
+  assert(writePlan.mode === 'set' && writePlan.text === resText && !/pe-sym|<span/i.test(writePlan.text), '写回使用纯文本，不含任何悬浮标记')
+
+  // 11.9 ContextList：逐行清单、合计与降级文案
+  const ctxTree = T.ContextList({
+    t: tt,
+    context: {
+      enabled: true,
+      files: [{ path: 'lib/a.ts', lines: 80, tokens: 400 }],
+      totalFiles: 1,
+      totalLines: 80,
+      totalTokens: 400,
+      budget: { maxFiles: 5, maxLinesPerFile: 80, maxTokens: 800 },
+      skippedFiles: 0,
+      truncated: false,
+      sessionId: 's',
+      workspaceRoot: 'D:/w',
+      source: 'live',
+    },
+    command: { name: 'goal', description: '目标', source: 'registry' },
+  })
+  const ctxNodes = expand(ctxTree)
+  const ctxRow = ctxNodes.find((n) => n.props && n.props.className === 'pe-context-row')
+  assert(ctxRow && textOf(ctxRow) === 'lib/a.ts · 80 行 · 400 tokens', '逐行显示路径 · 行数 · tokens')
+  assert(ctxNodes.some((n) => n.props && n.props.className === 'pe-command-name' && textOf(n) === 'goal'), '显示命令描述')
+  const totalRow = ctxNodes.find((n) => n.props && n.props.className === 'pe-context-total')
+  assert(totalRow && textOf(totalRow) === '共 1 个文件 · 80 行 · 400 tokens', '显示合计')
+  const emptyCtx = {
+    enabled: false, files: [], totalFiles: 0, totalLines: 0, totalTokens: 0,
+    budget: { maxFiles: 5, maxLinesPerFile: 80, maxTokens: 800 },
+    skippedFiles: 0, truncated: false, sessionId: 's', workspaceRoot: '', source: 'none',
+  }
+  assert(textOf(T.ContextList({ t: tt, context: emptyCtx, command: null })).includes('草稿中没有可匹配的文件'), '无文件时显示降级文案')
+  assert(textOf(T.ContextList({ t: tt, context: { ...emptyCtx, skipped: 'no-workspace' }, command: null })).includes('会话没有工作区'), '降级原因文案')
+  assert(T.ContextList({ t: tt, context: null, command: null }) === null, '无上下文无命令时不渲染')
+
+  // 11.10 设置页：开启后多出三组预算控件；重置回到关闭
+  T.updateSettings({ awareness: 'on' })
+  const awareSegs = expand(registeredBy['settings.section'].comp()).filter(isSeg)
+  assert(awareSegs.length === 20, '开启感知后分段控件为 20 项（11 + 3 + 3 + 3）')
+  assert(awareSegs.filter((n) => n.props.className.includes('pe-seg-on')).length === 7, '七组各有一个选中项')
+  T.resetSettings()
+  assert(T.readSettings().awareness === 'off', '恢复默认关闭工作区感知')
+}
+
 console.log(`\n✅ smoke 通过：${passed} 项断言`)

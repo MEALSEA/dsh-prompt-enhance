@@ -29,7 +29,7 @@ window.__ModuleLoader__.load({
     /** 记住用户选的模型，换会话也生效；值形状 `{ provider, model, name }`。 */
     const MODEL_KEY = 'prompt-enhance:model'
     // 构建标记：悬停芯片可见，用来判断页面跑的是不是最新客户端代码。
-    const BUILD = '2026-12-05.16'
+    const BUILD = '2026-12-06.1'
     const OUTPUT_MAX = 12000
     const UNDO_TTL = 5000
     // 诊断行开关：地址带 #pe-debug（或 ?pe-debug）时显示，平时保持面板干净。
@@ -115,7 +115,15 @@ window.__ModuleLoader__.load({
     const TIMEOUT_SECONDS = new Set([10, 20, 30])
     // 语言：auto = 跟随 DSH 语言设置；zh/en = 用户手动锁定。
     const LANGUAGE_MODES = new Set(['auto', 'zh', 'en'])
-    const DEFAULT_SETTINGS = { fontSize: 'follow', language: 'auto', mode: 'auto', timeoutSec: 20, debug: false }
+    // 工作区感知：默认关闭；三组分段控件只接受契约固定的档位。
+    const AWARENESS_MODES = new Set(['off', 'on'])
+    const CONTEXT_TOKENS = new Set([400, 800, 1200])
+    const CONTEXT_LINES = new Set([40, 80, 160])
+    const CONTEXT_FILES = new Set([3, 5, 8])
+    const DEFAULT_SETTINGS = {
+      fontSize: 'follow', language: 'auto', mode: 'auto', timeoutSec: 20, debug: false,
+      awareness: 'off', contextTokens: 800, contextLines: 80, contextFiles: 5,
+    }
 
     function normalizeSettings(raw) {
       const next = { ...DEFAULT_SETTINGS }
@@ -125,6 +133,10 @@ window.__ModuleLoader__.load({
       if (ENHANCE_MODES.has(raw.mode)) next.mode = raw.mode
       if (TIMEOUT_SECONDS.has(Number(raw.timeoutSec))) next.timeoutSec = Number(raw.timeoutSec)
       if (typeof raw.debug === 'boolean') next.debug = raw.debug
+      if (AWARENESS_MODES.has(raw.awareness)) next.awareness = raw.awareness
+      if (CONTEXT_TOKENS.has(Number(raw.contextTokens))) next.contextTokens = Number(raw.contextTokens)
+      if (CONTEXT_LINES.has(Number(raw.contextLines))) next.contextLines = Number(raw.contextLines)
+      if (CONTEXT_FILES.has(Number(raw.contextFiles))) next.contextFiles = Number(raw.contextFiles)
       return next
     }
 
@@ -318,18 +330,26 @@ window.__ModuleLoader__.load({
       return excess
     }
 
+    /** 命令名归一化：无前导斜杠、小写、[a-z0-9][a-z0-9_-]{0,63}；失败返回空串。 */
+    function normalizeCommandName(raw) {
+      if (typeof raw !== 'string') return ''
+      const name = raw.trim().replace(/^\/+/, '').toLowerCase()
+      return /^[a-z0-9][a-z0-9_-]{0,63}$/.test(name) ? name : ''
+    }
+
     function analyzeDraft(input) {
       const draft = String(input.draft == null ? '' : input.draft)
       const phase = input.phase
       const claimToken = typeof input.claimToken === 'string' ? input.claimToken : ''
+      const claimName = typeof input.claimName === 'string' ? input.claimName : ''
       const occurrences = input.occurrences || []
-      if (draft.trim() === '') return { kind: 'blocked', reason: 'empty' }
+      if (draft.trim() === '') return { kind: 'blocked', reason: 'empty', commandName: null }
       const prefixEnd = prefixChipEnd(draft, occurrences, claimToken)
       if (prefixEnd > 0) {
         let start = prefixEnd
         while (start < draft.length && /\s/.test(draft.charAt(start))) start += 1
         const body = draft.slice(start)
-        if (body.trim() === '') return { kind: 'blocked', reason: 'empty' }
+        if (body.trim() === '') return { kind: 'blocked', reason: 'empty', commandName: null }
         const detectStart = start - chipExcess(draft, occurrences, claimToken, prefixEnd)
         return {
           kind: 'command',
@@ -339,12 +359,13 @@ window.__ModuleLoader__.load({
           end: draft.length,
           detectStart,
           detectEnd: detectStart + body.length,
+          commandName: normalizeCommandName(claimName) || null,
         }
       }
-      if (phase === 'claimed') return { kind: 'blocked', reason: 'busy' }
-      if (phase !== 'plain') return { kind: 'blocked', reason: 'busy' }
-      if (occurrences.length > 0) return { kind: 'blocked', reason: 'chips' }
-      return { kind: 'plain', prefix: '', body: draft, start: 0, end: draft.length }
+      if (phase === 'claimed') return { kind: 'blocked', reason: 'busy', commandName: null }
+      if (phase !== 'plain') return { kind: 'blocked', reason: 'busy', commandName: null }
+      if (occurrences.length > 0) return { kind: 'blocked', reason: 'chips', commandName: null }
+      return { kind: 'plain', prefix: '', body: draft, start: 0, end: draft.length, commandName: null }
     }
 
     /** 草稿里"真正要优化的正文"：前缀（命令/引用芯片）之后的文本；不可用时为 null。 */
@@ -506,11 +527,33 @@ window.__ModuleLoader__.load({
       return 'rules'
     }
 
-    async function enhanceWithModel(text, locale, signal, selection) {
-      // 选了模型就显式带上组合；没选则由 Host 用默认模型。
-      const request = selection && selection.provider && selection.model
-        ? { text, locale, provider: selection.provider, model: selection.model }
-        : { text, locale }
+    /**
+     * 组装 `/enhance` 请求体：旧字段逐字节兼容，新字段只在有值时出现。
+     * `awareness` 缺省也照发（Host 会按 enabled=false 忽略）；`sessionId`/`commandName` 为空则省略。
+     */
+    function buildEnhanceBody(text, locale, selection, extras) {
+      const body = { text, locale }
+      if (selection && selection.provider && selection.model) {
+        body.provider = selection.provider
+        body.model = selection.model
+      }
+      if (extras && typeof extras.sessionId === 'string' && extras.sessionId) body.sessionId = extras.sessionId
+      if (extras && extras.awareness) {
+        body.awareness = {
+          enabled: extras.awareness.enabled === true,
+          maxFiles: extras.awareness.maxFiles,
+          maxLinesPerFile: extras.awareness.maxLinesPerFile,
+          maxTokens: extras.awareness.maxTokens,
+        }
+      }
+      if (extras && typeof extras.commandName === 'string' && extras.commandName) {
+        body.commandName = extras.commandName
+      }
+      return body
+    }
+
+    async function enhanceWithModel(text, locale, signal, selection, extras) {
+      const request = buildEnhanceBody(text, locale, selection, extras)
       let ns = null
       try {
         ns = runtime && runtime.remote ? runtime.remote[PKG] : null
@@ -528,7 +571,7 @@ window.__ModuleLoader__.load({
           throw new EnhanceError('model')
         }
       }
-      if (httpChannelAvailable()) return enhanceViaHttp(text, locale, signal, selection)
+      if (httpChannelAvailable()) return enhanceViaHttp(text, locale, signal, selection, extras)
       throw new EnhanceError('unsupported')
     }
 
@@ -536,11 +579,11 @@ window.__ModuleLoader__.load({
      * 走本插件 Host 半的 HTTP 路由（同源、仅回环）。
      * 主路由挂在 `/api/` 下，可能被 api-gateway 的前缀路由先接管；此时换备用路由重试一次。
      */
-    async function enhanceViaHttp(text, locale, signal, selection) {
+    async function enhanceViaHttp(text, locale, signal, selection, extras) {
       let lastError = null
       for (const endpoint of HTTP_ENDPOINTS) {
         try {
-          return await postEnhance(endpoint, text, locale, signal, selection)
+          return await postEnhance(endpoint, text, locale, signal, selection, extras)
         } catch (err) {
           lastError = err
           const code = err && err.code
@@ -550,10 +593,8 @@ window.__ModuleLoader__.load({
       throw lastError || new EnhanceError('unsupported')
     }
 
-    async function postEnhance(endpoint, text, locale, signal, selection) {
-      const payload = selection && selection.provider && selection.model
-        ? { text, locale, provider: selection.provider, model: selection.model }
-        : { text, locale }
+    async function postEnhance(endpoint, text, locale, signal, selection, extras) {
+      const payload = buildEnhanceBody(text, locale, selection, extras)
       let res
       try {
         res = await fetch(endpoint, {
@@ -587,6 +628,10 @@ window.__ModuleLoader__.load({
       return normalizeModelResult(data)
     }
 
+    /**
+     * 归一化 Host 响应：旧字段（text/notes）保持原样；context/symbols/command 是可选的
+     * 感知附件，任何形状问题都静默丢弃，绝不因此让整次增强失败。
+     */
     function normalizeModelResult(res) {
       const text = cleanModelText(res && res.text)
       if (!text) throw new EnhanceError('model')
@@ -597,7 +642,65 @@ window.__ModuleLoader__.load({
             label: 'panel.note.' + n,
           }))
         : []
-      return { text, notes }
+
+      const out = { text, notes }
+
+      const c = res && res.context
+      if (c && typeof c.enabled === 'boolean' && Array.isArray(c.files) && c.budget && typeof c.budget === 'object') {
+        const context = {
+          enabled: c.enabled,
+          files: c.files
+            .filter((f) => f && typeof f.path === 'string'
+              && Number.isFinite(f.startLine) && Number.isFinite(f.endLine)
+              && Number.isFinite(f.lines) && Number.isFinite(f.tokens)
+              && Number.isFinite(f.score))
+            .map((f) => ({
+              path: f.path,
+              absolutePath: typeof f.absolutePath === 'string' ? f.absolutePath : '',
+              startLine: f.startLine,
+              endLine: f.endLine,
+              lines: f.lines,
+              tokens: f.tokens,
+              score: f.score,
+            })),
+          totalFiles: Number.isFinite(c.totalFiles) ? c.totalFiles : 0,
+          totalLines: Number.isFinite(c.totalLines) ? c.totalLines : 0,
+          totalTokens: Number.isFinite(c.totalTokens) ? c.totalTokens : 0,
+          budget: {
+            maxFiles: Number.isFinite(c.budget.maxFiles) ? c.budget.maxFiles : 0,
+            maxLinesPerFile: Number.isFinite(c.budget.maxLinesPerFile) ? c.budget.maxLinesPerFile : 0,
+            maxTokens: Number.isFinite(c.budget.maxTokens) ? c.budget.maxTokens : 0,
+          },
+          skippedFiles: Number.isFinite(c.skippedFiles) ? c.skippedFiles : 0,
+          truncated: c.truncated === true,
+          sessionId: typeof c.sessionId === 'string' ? c.sessionId : null,
+          workspaceRoot: typeof c.workspaceRoot === 'string' ? c.workspaceRoot : null,
+          source: c.source === 'live' || c.source === 'persisted' ? c.source : 'none',
+        }
+        if (typeof c.skipped === 'string' && c.skipped) context.skipped = c.skipped
+        if (c.error && typeof c.error.code === 'string') {
+          context.error = { code: c.error.code, message: typeof c.error.message === 'string' ? c.error.message : '' }
+        }
+        out.context = context
+      }
+
+      if (Array.isArray(res && res.symbols)) {
+        const symbols = res.symbols
+          .filter((s) => s && typeof s.name === 'string' && s.name
+            && (s.kind === 'function' || s.kind === 'variable' || s.kind === 'class')
+            && typeof s.file === 'string'
+            && Number.isFinite(s.line) && s.line >= 1)
+          .map((s) => ({ name: s.name, kind: s.kind, file: s.file, line: s.line }))
+        if (symbols.length > 0) out.symbols = symbols
+      }
+
+      const cmd = res && res.command
+      if (cmd && typeof cmd.name === 'string' && typeof cmd.description === 'string'
+        && (cmd.source === 'registry' || cmd.source === 'fallback')) {
+        out.command = { name: cmd.name, description: cmd.description, source: cmd.source }
+      }
+
+      return out
     }
 
     function withTimeout(promise, ms, signal) {
@@ -630,10 +733,10 @@ window.__ModuleLoader__.load({
       })
     }
 
-    async function runModel(text, locale, signal, selection, timeoutMs) {
+    async function runModel(text, locale, signal, selection, timeoutMs, extras) {
       try {
         return await withTimeout(
-          enhanceWithModel(text, locale, signal, selection),
+          enhanceWithModel(text, locale, signal, selection, extras),
           timeoutMs || MODEL_TIMEOUT,
           signal,
         )
@@ -646,10 +749,10 @@ window.__ModuleLoader__.load({
 
     /**
      * 增强入口（引擎层）。
-     * @param {{ text: string, locale?: string, mode?: 'auto'|'model'|'rules', signal?: AbortSignal, selection?: { provider: string, model: string } | null, timeoutMs?: number, onPartial?: Function }} options
+     * @param {{ text: string, locale?: string, mode?: 'auto'|'model'|'rules', signal?: AbortSignal, selection?: { provider: string, model: string } | null, timeoutMs?: number, onPartial?: Function, sessionId?: string, awareness?: { enabled: boolean, maxFiles: number, maxLinesPerFile: number, maxTokens: number }, commandName?: string | null }} options
      * @returns {Promise<{ text: string, notes: Array, channel: 'model'|'rules', elapsedMs: number, degraded?: boolean }>}
      */
-    async function enhance({ text, locale, mode, signal, selection, timeoutMs, onPartial }) {
+    async function enhance({ text, locale, mode, signal, selection, timeoutMs, onPartial, sessionId, awareness, commandName }) {
       const t0 = Date.now()
       trace('enter:' + (mode || 'auto'))
       if (!text || !text.trim()) throw new EnhanceError('empty')
@@ -664,8 +767,11 @@ window.__ModuleLoader__.load({
 
       if (mode === 'rules') return rulesResult()
 
+      // 感知附件只在真正调用模型时出现；规则通道完全不联网，不构造也不发送。
+      const extras = { sessionId, awareness, commandName }
+
       if (mode === 'model') {
-        const out = await runModel(text, locale, signal, selection, timeoutMs)
+        const out = await runModel(text, locale, signal, selection, timeoutMs, extras)
         return { ...out, channel: 'model', elapsedMs: Date.now() - t0 }
       }
 
@@ -674,7 +780,7 @@ window.__ModuleLoader__.load({
       if (onPartial) onPartial(quick)
       trace('model:start')
       try {
-        const out = await runModel(text, locale, signal, selection, timeoutMs)
+        const out = await runModel(text, locale, signal, selection, timeoutMs, extras)
         trace('model:ok')
         return { ...out, channel: 'model', elapsedMs: Date.now() - t0, debug: debugInfo() }
       } catch (err) {
@@ -743,9 +849,38 @@ window.__ModuleLoader__.load({
         status: { loading: '生成中…' },
         retryModel: '重试模型',
         model: { hint: '选择用于改写的模型', default: '默认模型', follow: '跟随默认', loading: '加载模型列表…', failed: '模型列表不可用', empty: '没有可用模型', retry: '重试', switched: '已切换模型，点“开始优化”用新模型改写。' },
-        diff: { original: '原文', enhanced: '增强后' },
+        diff: {
+          original: '原文',
+          enhanced: '增强后',
+          legend: '差异图例',
+          'legend.add': '新增',
+          'legend.del': '删除',
+          'legend.equal': '未变',
+        },
+        context: {
+          title: '读取的工作区上下文',
+          file: '{path} · {lines} 行 · {tokens} tokens',
+          total: '共 {files} 个文件 · {lines} 行 · {tokens} tokens',
+          workspace: '工作区：{root}',
+          source: { live: '当前会话', persisted: '历史会话' },
+          truncated: '已达上限，清单为部分结果',
+          skippedFiles: '跳过 {count} 个文件（越界、非文本或过大）',
+          empty: '草稿中没有可匹配的文件',
+          skip: {
+            noSession: '未找到会话，未读取上下文',
+            noWorkspace: '会话没有工作区，未读取上下文',
+            searchFailed: '文件搜索失败，未读取上下文',
+            readFailed: '文件读取失败，未读取上下文',
+            budgetExhausted: '上下文预算不足，未纳入文件',
+          },
+          error: {
+            awarenessDenied: '上下文访问被拒绝，已按无上下文继续',
+            awarenessFailed: '上下文读取异常，已按无上下文继续',
+          },
+        },
+        hover: { position: '≈ {file}:{line}（附近 ±3 行）' },
         confirm: { meta: '尚未调用模型', hint: '点“开始优化”才会调用模型改写；取消不会产生消耗。' },
-        command: { note: '草稿开头有命令或引用：只优化它们后面的正文，前缀原样保留。' },
+        command: { label: '命令', note: '草稿开头有命令或引用：只优化它们后面的正文，前缀原样保留。' },
         action: { apply: '应用修改', regenerate: '重新生成', cancel: '取消', start: '开始优化', stop: '停止', close: '关闭' },
         applied: '已应用',
         undo: '撤销',
@@ -783,10 +918,27 @@ window.__ModuleLoader__.load({
         modeModel: '仅模型',
         modeRules: '仅规则',
         timeoutLabel: '请求超时',
+        context: {
+          title: '工作区上下文',
+          enabledLabel: '读取工作区上下文',
+          enabledHint: '只读当前会话工作区的文件（不写入、不改动）；读取清单会随结果展示，便于审计。',
+          filesLabel: '最多文件数',
+          files3: '3 个文件',
+          files5: '5 个文件',
+          files8: '8 个文件',
+          linesLabel: '每文件行数',
+          lines40: '40 行',
+          lines80: '80 行',
+          lines160: '160 行',
+          tokensLabel: '总 token 上限',
+          tokens400: '400 tokens',
+          tokens800: '800 tokens',
+          tokens1200: '1200 tokens',
+        },
         debugLabel: '显示调试信息',
         debugHint: '在结果下方显示通道、耗时与调用链，排查问题时用。',
         reset: '恢复默认',
-        resetHint: '字号、语言、增强方式、超时与调试开关一起复位。',
+        resetHint: '字号、语言、增强方式、超时、调试开关与工作区上下文参数一起复位。',
       },
     }
 
@@ -798,9 +950,38 @@ window.__ModuleLoader__.load({
         status: { loading: 'Improving…' },
         retryModel: 'Retry with model',
         model: { hint: 'Model used for rewriting', default: 'Default model', follow: 'Follow default', loading: 'Loading models…', failed: 'Model list unavailable', empty: 'No models available', retry: 'Retry', switched: 'Model switched; click Start to rewrite with it.' },
-        diff: { original: 'Original', enhanced: 'Improved' },
+        diff: {
+          original: 'Original',
+          enhanced: 'Improved',
+          legend: 'Diff legend',
+          'legend.add': 'Added',
+          'legend.del': 'Removed',
+          'legend.equal': 'Unchanged',
+        },
+        context: {
+          title: 'Workspace context',
+          file: '{path} · {lines} lines · {tokens} tokens',
+          total: '{files} files · {lines} lines · {tokens} tokens',
+          workspace: 'Workspace: {root}',
+          source: { live: 'Live session', persisted: 'Stored session' },
+          truncated: 'Limit reached; the list is partial',
+          skippedFiles: '{count} file(s) skipped (outside workspace, binary, or too large)',
+          empty: 'No files matched the draft',
+          skip: {
+            noSession: 'No session found; context was not read',
+            noWorkspace: 'The session has no workspace; context was not read',
+            searchFailed: 'File search failed; context was not read',
+            readFailed: 'File read failed; context was not read',
+            budgetExhausted: 'Context budget too small; no files included',
+          },
+          error: {
+            awarenessDenied: 'Context access was denied; continuing without context',
+            awarenessFailed: 'Context reading failed; continuing without context',
+          },
+        },
+        hover: { position: '≈ {file}:{line} (±3 lines)' },
         confirm: { meta: 'Model not called yet', hint: 'The model only runs after you click Start; cancelling costs nothing.' },
-        command: { note: 'The draft starts with a command or reference: only the text after it is rewritten, the prefix stays as is.' },
+        command: { label: 'Command', note: 'The draft starts with a command or reference: only the text after it is rewritten, the prefix stays as is.' },
         action: { apply: 'Apply', regenerate: 'Regenerate', cancel: 'Cancel', start: 'Start', stop: 'Stop', close: 'Close' },
         applied: 'Applied',
         undo: 'Undo',
@@ -838,10 +1019,27 @@ window.__ModuleLoader__.load({
         modeModel: 'Model only',
         modeRules: 'Rules only',
         timeoutLabel: 'Request timeout',
+        context: {
+          title: 'Workspace context',
+          enabledLabel: 'Read workspace context',
+          enabledHint: "Read-only: reads files from the current session's workspace (nothing is written or modified); the read list is shown with the result for auditing.",
+          filesLabel: 'Max files',
+          files3: '3 files',
+          files5: '5 files',
+          files8: '8 files',
+          linesLabel: 'Lines per file',
+          lines40: '40 lines',
+          lines80: '80 lines',
+          lines160: '160 lines',
+          tokensLabel: 'Total token budget',
+          tokens400: '400 tokens',
+          tokens800: '800 tokens',
+          tokens1200: '1200 tokens',
+        },
         debugLabel: 'Show diagnostics',
         debugHint: 'Print the channel, timing, and call trace under the result.',
         reset: 'Reset to defaults',
-        resetHint: 'Resets font size, language, enhancement mode, timeout, and diagnostics.',
+        resetHint: 'Resets font size, language, enhancement mode, timeout, diagnostics, and workspace-context settings.',
       },
     }
 
@@ -1004,6 +1202,40 @@ window.__ModuleLoader__.load({
 .pe-error { color: var(--dsw-alias-state-error-primary); }
 .pe-muted { color: var(--dsw-alias-label-tertiary); font-size: calc(12px * var(--pe-scale)); }
 .pe-applied { color: var(--dsw-alias-state-success-primary); }
+.pe-context { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px;
+  border: 0.5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-layer-1); }
+.pe-context-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  color: var(--dsw-alias-label-tertiary); font-size: calc(11px * var(--pe-scale)); line-height: 16px; font-weight: 500; }
+.pe-context-workspace { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%;
+  color: var(--dsw-alias-label-tertiary); font-size: calc(11px * var(--pe-scale)); }
+.pe-context-list { display: flex; flex-direction: column; gap: 1px; }
+.pe-context-row { color: var(--dsw-alias-label-secondary); font-size: calc(12px * var(--pe-scale));
+  line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pe-context-total { color: var(--dsw-alias-label-tertiary); font-size: calc(11px * var(--pe-scale)); line-height: 16px; }
+.pe-context-note { color: var(--dsw-alias-label-tertiary); font-size: calc(11px * var(--pe-scale)); line-height: 16px; }
+.pe-context-note.pe-context-warn { color: var(--dsw-alias-state-warning-primary, var(--dsw-alias-label-secondary)); }
+
+.pe-command { display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  color: var(--dsw-alias-label-secondary); font-size: calc(12px * var(--pe-scale)); line-height: 18px; }
+.pe-command-name { color: var(--dsw-alias-label-primary); font-weight: 500; }
+
+.pe-diff { white-space: pre-wrap; overflow-wrap: anywhere; }
+.pe-diff-hunk { display: inline; }
+.pe-diff-add { background: var(--dsw-alias-interactive-bg-hover);
+  background: color-mix(in srgb, var(--dsw-alias-state-success-primary) 18%, transparent);
+  border-radius: 2px; }
+.pe-diff-del { text-decoration: line-through; opacity: .65; }
+.pe-diff-cjk { letter-spacing: 0; }
+.pe-diff-legend { display: flex; align-items: center; gap: 8px; margin-top: 4px;
+  color: var(--dsw-alias-label-tertiary); font-size: calc(11px * var(--pe-scale)); line-height: 16px; }
+.pe-diff-legend-item { display: inline-flex; align-items: center; gap: 3px; }
+.pe-diff-legend-swatch { display: inline-block; width: 8px; height: 8px; border-radius: 2px; }
+.pe-diff-legend-swatch[data-kind='add'] { background: var(--dsw-alias-state-success-primary); opacity: .45; }
+.pe-diff-legend-swatch[data-kind='del'] { background: var(--dsw-alias-label-tertiary); opacity: .45; }
+
+.pe-sym { cursor: help; }
+.pe-sym-repeat { text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 2px; }
 `
 
     // ---------------------------------------------------------------- 组件
@@ -1024,7 +1256,7 @@ window.__ModuleLoader__.load({
     }
 
     function EnhanceTrigger(props) {
-      const { t, useInput, inputActions } = props
+      const { t, useInput, inputActions, sessionId } = props
       // 语言设置变化 / DSH 切换语言时，芯片文案要跟着重渲染。
       useSettings()
       useLocaleClock()
@@ -1033,13 +1265,14 @@ window.__ModuleLoader__.load({
       const rev = useInput((s) => s.draftRev)
       const occurrences = useInput((s) => s.occurrences)
       const claimToken = useInput((s) => (s.claim && s.claim.token) || '')
+      const claimName = useInput((s) => (s.claim && s.claim.name) || '')
       const [open, setOpen] = React.useState(false)
       const [wasOpen, setWasOpen] = React.useState(false)
       const btnRef = React.useRef(null)
 
       // 命令模式：草稿以 `/goal`、`/plan` 等命令芯片开头时，DSH 会把 phase 置为 claimed；
-      // 这里只优化命令后面的正文，写回时保留命令芯片。
-      const view = analyzeDraft({ draft, phase, claimToken, occurrences })
+      // 这里只优化命令后面的正文，写回时保留命令芯片。命令名只从 claim.name 解析。
+      const view = analyzeDraft({ draft, phase, claimToken, claimName, occurrences })
       const disabledReason = view.kind === 'command' || view.kind === 'plain'
         ? ''
         : view.reason === 'empty'
@@ -1070,7 +1303,7 @@ window.__ModuleLoader__.load({
           h('span', { className: 'pe-label' }, t('trigger.label')),
         ),
         open ? h(EnhancePopover, {
-          t, useInput, inputActions, draft, rev, phase, occurrences, claimToken, anchorRef: btnRef, onClose: () => setOpen(false),
+          t, useInput, inputActions, draft, rev, phase, occurrences, claimToken, claimName, sessionId, anchorRef: btnRef, onClose: () => setOpen(false),
         }) : null,
       )
     }
@@ -1122,7 +1355,7 @@ window.__ModuleLoader__.load({
     }
 
     function EnhancePopover(props) {
-      const { t, useInput, inputActions, draft, rev, phase, occurrences, claimToken, anchorRef, onClose } = props
+      const { t, useInput, inputActions, draft, rev, phase, occurrences, claimToken, claimName, sessionId, anchorRef, onClose } = props
       const ref = React.useRef(null)
       const style = useAnchoredStyle(anchorRef, ref, true)
       // 外观：主题切换时浮层重渲染，把 color-scheme 同步给原生滚动条/控件。
@@ -1163,14 +1396,14 @@ window.__ModuleLoader__.load({
             }
           },
         },
-          h(EnhancePanel, { t, useInput, inputActions, draft, rev, phase, occurrences, claimToken, onClose }),
+          h(EnhancePanel, { t, useInput, inputActions, draft, rev, phase, occurrences, claimToken, claimName, sessionId, onClose }),
         ),
         document.body,
       )
     }
 
     function EnhancePanel(props) {
-      const { t, inputActions, draft, rev, phase, occurrences, claimToken, onClose } = props
+      const { t, inputActions, draft, rev, phase, occurrences, claimToken, claimName, sessionId, onClose } = props
       const conf = useSettings()
       const [view, setView] = React.useState('enhance')
       const [state, setState] = React.useState({ kind: 'confirm' })
@@ -1186,9 +1419,16 @@ window.__ModuleLoader__.load({
       const [switched, setSwitched] = React.useState(false)
       const abortRef = React.useRef(null)
       // 草稿形态：普通文本 / 命令前缀 + 正文。打开面板与"重新生成"各取一次快照。
-      const draftView = analyzeDraft({ draft, phase, claimToken, occurrences })
-      const snapRef = React.useRef({ text: draft, rev, view: draftView })
+      const draftView = analyzeDraft({ draft, phase, claimToken, claimName, occurrences })
+      const snapRef = React.useRef({ text: draft, rev, view: draftView, sessionId })
       const appliedRef = React.useRef(null)
+      // 工作区感知参数：一次构造，随每次模型请求发送；关闭时不带 sessionId。
+      const awareness = {
+        enabled: conf.awareness === 'on',
+        maxFiles: conf.contextFiles,
+        maxLinesPerFile: conf.contextLines,
+        maxTokens: conf.contextTokens,
+      }
 
       /** 写回：命令模式只替换正文区间（保留命令芯片），普通模式整段替换。 */
       const writeBack = (target, snap, draftRev) => {
@@ -1225,6 +1465,10 @@ window.__ModuleLoader__.load({
           selection: choice,
           timeoutMs: conf.timeoutSec * 1000,
           signal: ctrl.signal,
+          // 关闭工作区感知时不发送 sessionId（也不发空串）。
+          sessionId: awareness.enabled ? snapRef.current.sessionId : undefined,
+          awareness,
+          commandName: snapRef.current.view.commandName,
           onPartial: accept,
         }).then(accept).catch((err) => {
           trace('panel:catch:' + ((err && err.code) || 'generic'))
@@ -1366,7 +1610,7 @@ window.__ModuleLoader__.load({
 
       const regenerate = () => {
         appliedRef.current = null
-        snapRef.current = { text: draft, rev, view: draftView }
+        snapRef.current = { text: draft, rev, view: draftView, sessionId }
         setState({ kind: 'loading' })
         setGen((n) => n + 1)
       }
@@ -1447,7 +1691,16 @@ window.__ModuleLoader__.load({
           ? h('div', { className: 'pe-muted', style: { fontSize: 12 } }, t('panel.command.note'))
           : null,
         state.kind === 'preview' || state.kind === 'conflict'
-          ? h(Diff, { t, before: snapRef.current.text, after: compose(snapRef.current, state.res.text) })
+          ? h(Diff, {
+            t,
+            before: snapRef.current.view.body,
+            after: state.res.text,
+            symbols: state.res.symbols || [],
+          })
+          : null,
+        // 审计清单放在 diff 之后：先看改了什么，再看读了哪些文件。
+        (state.kind === 'preview' || state.kind === 'conflict') && (state.res.context || state.res.command)
+          ? h(ContextList, { t, context: state.res.context, command: state.res.command })
           : null,
         state.kind === 'loading' ? h('div', { className: 'pe-muted' }, t('panel.status.loading')) : null,
         state.kind === 'error' && state.detail
@@ -1545,6 +1798,22 @@ window.__ModuleLoader__.load({
       { value: 'zh', label: 'CN' },
       { value: 'en', label: 'EN' },
     ]
+    // 工作区上下文三档预算；键名与契约 §5 固定，值由 normalizeSettings 白名单校验。
+    const CONTEXT_FILE_OPTIONS = [
+      { value: 3, labelKey: 'settings.context.files3' },
+      { value: 5, labelKey: 'settings.context.files5' },
+      { value: 8, labelKey: 'settings.context.files8' },
+    ]
+    const CONTEXT_LINE_OPTIONS = [
+      { value: 40, labelKey: 'settings.context.lines40' },
+      { value: 80, labelKey: 'settings.context.lines80' },
+      { value: 160, labelKey: 'settings.context.lines160' },
+    ]
+    const CONTEXT_TOKEN_OPTIONS = [
+      { value: 400, labelKey: 'settings.context.tokens400' },
+      { value: 800, labelKey: 'settings.context.tokens800' },
+      { value: 1200, labelKey: 'settings.context.tokens1200' },
+    ]
 
     function SettingsView({ t, backable, onBack }) {
       const conf = useSettings()
@@ -1611,6 +1880,45 @@ window.__ModuleLoader__.load({
             onChange: (e) => updateSettings({ debug: Boolean(e.target.checked) }),
           }),
         }),
+        h('div', { className: 'pe-section' }, t('settings.context.title')),
+        h(SettingRow, {
+          label: t('settings.context.enabledLabel'),
+          hint: t('settings.context.enabledHint'),
+          control: h('input', {
+            type: 'checkbox',
+            className: 'pe-check',
+            checked: conf.awareness === 'on',
+            onChange: (e) => updateSettings({ awareness: e.target.checked ? 'on' : 'off' }),
+          }),
+        }),
+        conf.awareness === 'on'
+          ? h(React.Fragment, null,
+            h(SettingRow, {
+              label: t('settings.context.filesLabel'),
+              control: h(SettingsSeg, {
+                value: conf.contextFiles,
+                onChange: (value) => updateSettings({ contextFiles: value }),
+                options: localize(CONTEXT_FILE_OPTIONS),
+              }),
+            }),
+            h(SettingRow, {
+              label: t('settings.context.linesLabel'),
+              control: h(SettingsSeg, {
+                value: conf.contextLines,
+                onChange: (value) => updateSettings({ contextLines: value }),
+                options: localize(CONTEXT_LINE_OPTIONS),
+              }),
+            }),
+            h(SettingRow, {
+              label: t('settings.context.tokensLabel'),
+              control: h(SettingsSeg, {
+                value: conf.contextTokens,
+                onChange: (value) => updateSettings({ contextTokens: value }),
+                options: localize(CONTEXT_TOKEN_OPTIONS),
+              }),
+            }),
+          )
+          : null,
         h('div', { className: 'pe-row' },
           h('button', { type: 'button', className: 'pe-btn', onClick: () => resetSettings() }, t('settings.reset')),
           h('span', { className: 'pe-row-hint' }, t('settings.resetHint')),
@@ -1715,12 +2023,340 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function Diff({ t, before, after }) {
+    // ---------------------------------------------------------------- 感知附件
+
+    /** 模板占位替换：`{name}` 用 vars[name] 替换；未知占位保留原样。 */
+    function interpolate(template, vars) {
+      const source = String(template == null ? '' : template)
+      return source.replace(/\{(\w+)\}/g, (match, key) => (
+        vars && Object.prototype.hasOwnProperty.call(vars, key) ? String(vars[key]) : match
+      ))
+    }
+
+    /** 悬浮提示的位置文案：`≈ file:line（附近 ±3 行）`。 */
+    function positionLabel(t, symbol) {
+      return interpolate(t('panel.hover.position'), { file: symbol.file, line: symbol.line })
+    }
+
+    function isSymbolChar(ch) {
+      return /^[A-Za-z0-9_$]$/.test(ch)
+    }
+
+    /**
+     * 把文本切成普通文本 / 符号片段（整词匹配，长名优先）。
+     * `seen` 由调用方整块创建，保证同一 symbol 只第一个出现带 title。
+     */
+    function matchSymbols(text, symbols, seen) {
+      const source = String(text == null ? '' : text)
+      const out = []
+      const byName = new Map()
+      for (const symbol of Array.isArray(symbols) ? symbols : []) {
+        if (!symbol || typeof symbol.name !== 'string' || !symbol.name) continue
+        if (symbol.kind !== 'function' && symbol.kind !== 'variable' && symbol.kind !== 'class') continue
+        if (typeof symbol.file !== 'string' || !symbol.file) continue
+        if (!Number.isInteger(symbol.line) || symbol.line < 1) continue
+        if (byName.has(symbol.name)) continue
+        byName.set(symbol.name, { name: symbol.name, kind: symbol.kind, file: symbol.file, line: symbol.line })
+      }
+      // 长名优先，避免 `foo` 抢在 `foobar` 前面；同长度按字典序保证确定性。
+      const candidates = Array.from(byName.values()).sort((a, b) => (
+        b.name.length - a.name.length || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+      ))
+      let plain = ''
+      const flush = () => {
+        if (plain) {
+          out.push({ text: plain, symbol: null, first: false })
+          plain = ''
+        }
+      }
+      let i = 0
+      while (i < source.length) {
+        if (i > 0 && isSymbolChar(source.charAt(i - 1))) {
+          plain += source.charAt(i)
+          i += 1
+          continue
+        }
+        let hit = null
+        for (const candidate of candidates) {
+          if (!source.startsWith(candidate.name, i)) continue
+          const next = source.charAt(i + candidate.name.length)
+          if (next !== '' && isSymbolChar(next)) continue
+          hit = candidate
+          break
+        }
+        if (hit) {
+          flush()
+          const first = !seen.has(hit.name)
+          seen.add(hit.name)
+          out.push({ text: hit.name, symbol: hit, first })
+          i += hit.name.length
+        } else {
+          plain += source.charAt(i)
+          i += 1
+        }
+      }
+      flush()
+      return out
+    }
+
+    function SymbolText({ text, symbols, seen, labelOf }) {
+      const segments = matchSymbols(text, symbols, seen)
+      return h(React.Fragment, null, segments.map((segment, i) => {
+        if (!segment.symbol) return segment.text
+        const label = segment.first ? labelOf(segment.symbol) : undefined
+        return h('span', {
+          key: 'seg-' + i,
+          className: 'pe-sym' + (segment.first ? '' : ' pe-sym-repeat'),
+          title: label,
+          'aria-label': label,
+          'data-pe-symbol': segment.first ? segment.symbol.name : undefined,
+        }, segment.text)
+      }))
+    }
+
+    const CJK_RE = /[\u2E80-\u9FFF\uF900-\uFAFF\uFF00-\uFFEF]/
+    const DIFF_TOKEN_LIMIT = 400
+
+    /** 按 code point 切 token：连续空白 / CJK 单字 / 标识符 / 其它单字符。 */
+    function diffTokenize(text) {
+      const chars = Array.from(String(text == null ? '' : text))
+      const tokens = []
+      let i = 0
+      while (i < chars.length) {
+        const ch = chars[i]
+        if (/\s/.test(ch)) {
+          let j = i + 1
+          while (j < chars.length && /\s/.test(chars[j])) j += 1
+          tokens.push({ kind: 'space', text: chars.slice(i, j).join('') })
+          i = j
+          continue
+        }
+        if (CJK_RE.test(ch)) {
+          tokens.push({ kind: 'cjk', text: ch })
+          i += 1
+          continue
+        }
+        if (/[A-Za-z0-9_$]/.test(ch)) {
+          let j = i + 1
+          while (j < chars.length && /[A-Za-z0-9_$]/.test(chars[j])) j += 1
+          tokens.push({ kind: 'ident', text: chars.slice(i, j).join('') })
+          i = j
+          continue
+        }
+        tokens.push({ kind: 'punct', text: ch })
+        i += 1
+      }
+      return tokens
+    }
+
+    function diffLines(text) {
+      return String(text == null ? '' : text).split('\n').map((line) => ({ kind: 'line', text: line }))
+    }
+
+    function withChinese(hunk) {
+      return CJK_RE.test(hunk.text) ? { ...hunk, chinese: true } : hunk
+    }
+
+    /** LCS + 回溯（平局优先 del）；相邻同类型 hunk 合并。 */
+    function diffHunks(a, b, lineMode) {
+      const n = a.length
+      const m = b.length
+      let start = 0
+      let endA = n
+      let endB = m
+      // 行级降级 + 超长文本时先裁公共前后缀，避免 DP 的内存失控。
+      if ((n + 1) * (m + 1) > 20000000) {
+        while (start < endA && start < endB && a[start].text === b[start].text) start += 1
+        while (endA > start && endB > start && a[endA - 1].text === b[endB - 1].text) {
+          endA -= 1
+          endB -= 1
+        }
+      }
+      const rows = endA - start
+      const cols = endB - start
+      const hunks = []
+      const push = (type, text) => {
+        const last = hunks[hunks.length - 1]
+        if (last && last.type === type) {
+          last.text = lineMode
+            ? (last.text === '' ? text : last.text + '\n' + text)
+            : last.text + text
+        } else {
+          hunks.push({ type, text })
+        }
+      }
+      const join = (tokens) => tokens.map((token) => token.text).join(lineMode ? '\n' : '')
+      // 仍然过大（整篇重写）：退化为「整段删除 + 整段新增」，避免 LCS 表撑爆内存。
+      if ((rows + 1) * (cols + 1) > 20000000) {
+        if (start > 0) push('equal', join(a.slice(0, start)))
+        if (rows > 0) push('del', join(a.slice(start, endA)))
+        if (cols > 0) push('add', join(b.slice(start, endB)))
+        if (endA < n) push('equal', join(a.slice(endA)))
+        return hunks
+      }
+      const dp = new Array(rows + 1)
+      for (let i = rows; i >= 0; i -= 1) {
+        const row = new Int32Array(cols + 1)
+        dp[i] = row
+        for (let j = cols; j >= 0; j -= 1) {
+          if (i === rows || j === cols) continue
+          row[j] = a[start + i].text === b[start + j].text
+            ? dp[i + 1][j + 1] + 1
+            : Math.max(dp[i + 1][j], row[j + 1])
+        }
+      }
+      if (start > 0) push('equal', join(a.slice(0, start)))
+      let i = 0
+      let j = 0
+      while (i < rows || j < cols) {
+        if (i < rows && j < cols && a[start + i].text === b[start + j].text) {
+          push('equal', a[start + i].text)
+          i += 1
+          j += 1
+        } else if (i < rows && (j >= cols || dp[i + 1][j] >= dp[i][j + 1])) {
+          push('del', a[start + i].text)
+          i += 1
+        } else {
+          push('add', b[start + j].text)
+          j += 1
+        }
+      }
+      if (endA < n) push('equal', join(a.slice(endA)))
+      return hunks
+    }
+
+    /**
+     * 语义 diff：token 级 LCS（>400 token 降级为行级）。
+     * token 模式折叠空白；折叠后为空的 hunk 丢弃。
+     */
+    function computeSemanticDiff(before, after) {
+      const beforeTokens = diffTokenize(before)
+      const afterTokens = diffTokenize(after)
+      const lineMode = beforeTokens.length > DIFF_TOKEN_LIMIT || afterTokens.length > DIFF_TOKEN_LIMIT
+      const raw = diffHunks(
+        lineMode ? diffLines(before) : beforeTokens,
+        lineMode ? diffLines(after) : afterTokens,
+        lineMode,
+      )
+      const hunks = []
+      for (const hunk of raw) {
+        if (lineMode) {
+          hunks.push(withChinese({ type: hunk.type, text: hunk.text }))
+          continue
+        }
+        const text = hunk.text.replace(/[ \t]+/g, ' ').replace(/\n{2,}/g, '\n')
+        if (text === '') continue
+        hunks.push(withChinese({ type: hunk.type, text }))
+      }
+      return { mode: lineMode ? 'line' : 'token', hunks }
+    }
+
+    const CONTEXT_SKIP_KEYS = {
+      'no-session': 'panel.context.skip.noSession',
+      'no-workspace': 'panel.context.skip.noWorkspace',
+      'search-failed': 'panel.context.skip.searchFailed',
+      'read-failed': 'panel.context.skip.readFailed',
+      'budget-exhausted': 'panel.context.skip.budgetExhausted',
+    }
+    const CONTEXT_ERROR_KEYS = {
+      awareness_denied: 'panel.context.error.awarenessDenied',
+      awareness_failed: 'panel.context.error.awarenessFailed',
+    }
+
+    /**
+     * 审计清单：命令描述 + 读取的工作区文件，全部通过模板替换渲染。
+     * 只读展示，不提供任何写操作。
+     */
+    function ContextList({ t, context, command }) {
+      if (!context && !command) return null
+      const rows = []
+      if (command) {
+        rows.push(h('div', { key: 'command', className: 'pe-command' },
+          h('span', null, t('panel.command.label')),
+          h('span', { className: 'pe-command-name' }, command.name),
+          h('span', { className: 'pe-context-note' }, command.description),
+        ))
+      }
+      if (context) {
+        const sourceKey = context.source === 'live'
+          ? 'panel.context.source.live'
+          : context.source === 'persisted'
+            ? 'panel.context.source.persisted'
+            : ''
+        rows.push(h('div', { key: 'head', className: 'pe-context-head' },
+          t('panel.context.title'),
+          sourceKey ? h('span', null, t(sourceKey)) : null,
+        ))
+        if (context.workspaceRoot) {
+          rows.push(h('div', { key: 'workspace', className: 'pe-context-workspace' },
+            interpolate(t('panel.context.workspace'), { root: context.workspaceRoot })))
+        }
+        if (context.enabled && context.files.length > 0) {
+          rows.push(h('div', { key: 'files', className: 'pe-context-list' },
+            context.files.map((file) => h('div', { key: file.path, className: 'pe-context-row' },
+              interpolate(t('panel.context.file'), { path: file.path, lines: file.lines, tokens: file.tokens }))),
+          ))
+          rows.push(h('div', { key: 'total', className: 'pe-context-total' },
+            interpolate(t('panel.context.total'), {
+              files: context.totalFiles,
+              lines: context.totalLines,
+              tokens: context.totalTokens,
+            })))
+        }
+        if (context.truncated === true) {
+          rows.push(h('div', { key: 'truncated', className: 'pe-context-note' }, t('panel.context.truncated')))
+        }
+        if (context.skippedFiles > 0) {
+          rows.push(h('div', { key: 'skipped-files', className: 'pe-context-note' },
+            interpolate(t('panel.context.skippedFiles'), { count: context.skippedFiles })))
+        }
+        if (!context.enabled && !context.skipped && !context.error && context.files.length === 0) {
+          rows.push(h('div', { key: 'empty', className: 'pe-context-note' }, t('panel.context.empty')))
+        }
+        const skipKey = context.skipped && CONTEXT_SKIP_KEYS[context.skipped]
+        if (skipKey) {
+          rows.push(h('div', { key: 'skipped', className: 'pe-context-note' }, t(skipKey)))
+        }
+        const errorKey = context.error && CONTEXT_ERROR_KEYS[context.error.code]
+        if (errorKey) {
+          rows.push(h('div', { key: 'error', className: 'pe-context-note pe-context-warn' }, t(errorKey)))
+        }
+      }
+      return h('div', { className: 'pe-context' }, rows)
+    }
+
+    function DiffLegend({ t }) {
+      const item = (kind, key) => h('span', { className: 'pe-diff-legend-item' },
+        h('span', { className: 'pe-diff-legend-swatch', 'data-kind': kind }),
+        t(key),
+      )
+      return h('div', { className: 'pe-diff-legend', 'aria-label': t('panel.diff.legend') },
+        item('add', 'panel.diff.legend.add'),
+        item('del', 'panel.diff.legend.del'),
+        item('equal', 'panel.diff.legend.equal'),
+      )
+    }
+
+    function SemanticDiff({ before, after, symbols, labelOf }) {
+      const { hunks } = computeSemanticDiff(before, after)
+      // 整块只建一次 seen：同一 symbol 跨 hunk 只保留第一个 title。
+      const seen = new Set()
+      return h('span', { className: 'pe-diff' },
+        hunks.map((hunk, i) => h('span', {
+          key: 'hunk-' + i,
+          className: 'pe-diff-hunk pe-diff-' + hunk.type + (hunk.chinese ? ' pe-diff-cjk' : ''),
+        }, hunk.type === 'del' ? hunk.text : h(SymbolText, { text: hunk.text, symbols, seen, labelOf }))),
+      )
+    }
+
+    function Diff({ t, before, after, symbols }) {
+      const labelOf = (symbol) => positionLabel(t, symbol)
       return h('div', null,
         h('div', { className: 'pe-diff-label' }, t('panel.diff.original')),
         h('div', { className: 'pe-block pe-block-original' }, before),
         h('div', { className: 'pe-diff-label', style: { marginTop: 8 } }, t('panel.diff.enhanced')),
-        h('div', { className: 'pe-block pe-block-enhanced' }, after),
+        h('div', { className: 'pe-block pe-block-enhanced' }, h(SemanticDiff, { before, after, symbols, labelOf })),
+        h(DiffLegend, { t }),
       )
     }
 
@@ -1850,7 +2486,7 @@ window.__ModuleLoader__.load({
         )
       },
       // 仅用于本地单测（加载器只读取 inject/apply，未知字段被忽略）
-      __test__: { RULES, enhanceWithRules, analyzeDraft, planWrite, bodyOf, cleanModelText, probe, enhance, fetchModels, readStoredModel, storeModel, readSettings, updateSettings, resetSettings, normalizeSettings, makeT, currentLocale, detectedLanguage, activeLanguage, promptLocale, publishLocaleChange, ZH, EN },
+      __test__: { RULES, enhanceWithRules, analyzeDraft, planWrite, bodyOf, cleanModelText, probe, enhance, fetchModels, readStoredModel, storeModel, readSettings, updateSettings, resetSettings, normalizeSettings, makeT, currentLocale, detectedLanguage, activeLanguage, promptLocale, publishLocaleChange, ZH, EN, buildEnhanceBody, normalizeModelResult, normalizeCommandName, computeSemanticDiff, matchSymbols, positionLabel, interpolate, SemanticDiff, ContextList, SymbolText, Diff },
     }
   },
 })

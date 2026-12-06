@@ -29,6 +29,72 @@
 
 规则只做五类低风险改动：去首尾空白/压缩空行（`trim`）、去句首寒暄（`greeting`）、合并重复标点（`punct`）、原文缺线索时追加一句输出格式（`format`）与最小约束（`constraint`）。不补背景、不量化长度、不改写句式——这些留给模型通道或后续版本的显式选项。
 
+## 工作区感知（只读上下文）
+
+这是一项**默认关闭**的增强能力：开启后，Host 半会在调用模型前，按草稿里的路径与关键词，在**当前会话的工作区**内搜索并读取相关文本片段，追加到同一次改写请求里；读取清单会随结果展示，便于审计。
+
+### 开关与参数
+
+设置页「详细设置 → 工作区上下文」：
+
+| 设置项 | 默认 | 可选档位 | Host 硬上限 |
+| --- | --- | --- | --- |
+| `awareness`（读取工作区上下文） | `off`（关闭） | `on` / `off` | — |
+| `contextFiles`（最多文件数） | `5` | `3` / `5` / `8` | 8 |
+| `contextLines`（每文件行数） | `80` | `40` / `80` / `160` | 160 |
+| `contextTokens`（总 token 上限） | `800` | `400` / `800` / `1200` | 1200 |
+
+客户端只在开关为 `on` 时随请求发送 `sessionId`；`awareness` 对象始终发送（`enabled=false` 时 Host 直接忽略，不做任何文件调用）。Host 侧缺省值与上限见 `index.js` 的 `CONTEXT_DEFAULTS` / `CONTEXT_LIMITS`：请求里的三个预算会被逐一夹取到 1..上限，所以即使客户端传了越界值也不会突破硬上限。token 估算使用固定公式 `ceil(字符数 / 3.5)`，保证预算可复现。
+
+### 读取流程与边界
+
+1. **提示提取**：从草稿里提取最多 6 条提示——先识别带允许扩展名的相对路径，再按出现次数/长度/字典序取关键词（过滤虚词与泛词）。
+2. **候选搜索**：用 `workspaceFiles.search`（不可用时退回 `list`）找候选；排除 `.git/`、`node_modules/`、`dist/`、`build/`、`coverage/`、`vendor/`、`.agent-teams/` 等目录与 `*.min.js` / `*.min.css`。
+3. **排序与限量**：候选按路径分 + 内容命中分排序，最多尝试读取 `min(16, maxFiles × 2)` 个。
+4. **双重围栏**：读前用 `fs.resolve` + `fs.contains` 检查目标仍在工作区内；读后按 `workspaceFiles.read` 返回的 `absolutePath` 再做一次 `fs.contains` 复核（服务层的 `read` 本身不做工作区围栏）。
+5. **行窗口与预算**：用 `workspaceFiles.read(offset=1, limit=maxLinesPerFile)` 只取行窗口；逐文件累计 token，超过 `maxTokens` 或文件数超过 `maxFiles` 即停止并标记 `truncated=true`。
+6. **失败降级**：非文本、超大、越界文件计入 `skippedFiles`。会话/工作区解析失败记为 `awareness_denied`，`skipped` 取 `no-session` 或 `no-workspace`；搜索、读取或预算失败记为 `awareness_failed`，`skipped` 取 `search-failed` / `read-failed` / `budget-exhausted`。这些审计字段**不影响改写结果与 HTTP 状态**。上下文采集有独立 2.5 秒超时，不占用模型请求的超时预算。
+
+**只读声明**：这条链路只调用 `fs.resolve` / `fs.contains` 与 `workspaceFiles.read/search/list`，不调用任何写方法；不写入、不修改、不删除工作区里的任何文件。相关宿主 API 事实见 [docs/dev/context-facts.md](dev/context-facts.md)，接口契约见 [docs/dev/awareness-contract.md](dev/awareness-contract.md)。
+
+### 设计取舍
+
+- **默认关闭、按需开启**：工作区内容是敏感输入，且读取会产生额外 IO。默认关保证未开启时对文件系统零调用；开启后也只在用户点「开始优化」的那次请求里读取。
+- **只读优先**：宿主 `workspaceFiles` 没有写方法，`fs` 的沙箱只围栏写、不围栏读，因此“只读”不是靠沙箱自动保证的。插件选择只用无写能力的 API，并对 `read` 自建读前 + 读后双重 `contains` 围栏——代价是要自己维护围栏逻辑，收益是能力边界可以审计（见 context-facts.md 第 2、3、6 节）。
+- **按提示搜索而不是全量扫描**：全量扫描大仓库既慢又越过“最小必要上下文”。用草稿里的路径/关键词（最多 6 条提示）+ 打分排序，把读取限定在少量候选上；三层预算再做最后一道闸。
+- **失败非致命**：感知是增强项，不是改写的前置条件。解析不到会话、没有工作区、搜索/读取失败、预算不足都折成 `skipped` / `error` 审计字段继续改写，避免“看不了文件就连改写也不给用”。
+- **审计清单放在结果下方**：读取了什么文件、多少行、多少 token、跳过了多少，和改写结果同屏展示；用户可以在写回前核对，而不是只信任一个开关。
+- **token 预算用固定公式**：`ceil(字符数 / 3.5)` 不依赖具体模型 tokenizer，换来可预测、可测试的上限；代价是估算偏保守/偏松都可能有，但不会让请求无限膨胀。
+- **命令描述以注册表为准**：注册表能反映当前 profile 实际加载的命令；取不到时才回退通用文案，并明确标 `source='fallback'`，避免把本地猜测当成官方描述。兜底表只注入 system 语义，面板不展示，保持“描述来源可见”。
+
+### 审计清单
+
+响应中的 `context` 是可审计对象（字段与契约 §3 一致）：
+
+- `enabled`、`sessionId`、`workspaceRoot`、`source`（`live` / `persisted`）；
+- `files[]`：`path`、`startLine`、`endLine`、`lines`、`tokens`、`score` 等；
+- `totalFiles` / `totalLines` / `totalTokens`、`budget`；
+- `truncated`、`skippedFiles`、`skipped`、`error`。
+
+面板在预览 / 冲突态的结果下方渲染「读取的工作区上下文」：逐行显示 `相对路径 · N 行 · M tokens`，并显示总量、工作区根、来源（当前/历史会话）、截断与跳过原因。审计清单**只读展示**，不提供任何写操作。
+
+### / 命令语义
+
+草稿以 `/goal`、`/plan` 等命令开头时，客户端从 `InputState.claim.name` 取命令名（不从本地化 token 猜测），Host 再用 `agents.get(sessionId)` + `commands.list(agent)` 查命令注册表，把描述注入 system 提示词。取不到注册表时：
+
+- `command.source='fallback'`，`description` 为通用文案「命令说明不可用」/“Command description unavailable”；
+- 内置兜底表（goal / plan / agent-teams / compact / feedback）**只用于**向 system 注入命令语义，不作为面板描述展示。
+
+### 两条已裁定行为（不是 bug）
+
+1. **感知关闭时响应里不出现 `context` 字段**：Host 只在 `awareness.enabled===true` 时采集并返回 `context`（以及 `symbols`）；关闭时这两个字段整体省略，客户端用 `context === undefined` 判定「未启用感知」。开启但未匹配到文件时，才会返回 `context.enabled=false` 的完整审计对象。这样旧客户端/旧请求的 `{ text }` 兼容性不受影响。
+2. **命令描述取不到注册表时回退为通用文案**：`command.source='fallback'`、`description` 使用上面的通用文案；本地兜底表只参与 system 语义注入（见上一节）。
+
+## 语义 diff 与悬浮位置
+
+- **语义级 diff**：增强后用 token 级 LCS 标出 `add` / `del` / `equal`。切分规则是「连续空白 / CJK 单字 / 标识符 / 其它单字符」；输出时折叠空白（连续空格/tab 压成一个、空的 hunk 丢弃）；LCS 平局时优先判为删除（`del`）。超过 400 token 的文本自动降级为按行 diff；极端大文本（LCS 表超过 2000 万格）退化为整段删除 + 整段新增，避免卡死。删除片段加删除线，新增片段加背景高亮，下方有「新增 / 删除 / 未变」图例。原文块保持纯文本。
+- **悬浮位置提示**：仅对增强结果里命中符号表的整词生效（函数 / 类 / 变量），长名优先匹配；同一个符号只在第一次出现时带 `title`，其余加虚线下划线。悬浮文案为 `≈ 文件:行（附近 ±3 行）`，位置来自 Host 在已读行窗口内提取的绝对行号。提示只改渲染，写回与撤销仍使用纯文本 `state.res.text`，不会把标记写进草稿。
+
 ## 安装
 
 1. 工作区里已有完整包（`package.json` + `dsh.bundle.patch`）。
@@ -53,6 +119,13 @@
 - [ ] 切换模型后再点「开始优化」，状态行仍是「模型增强」且结果用新模型生成（切换本身不发请求）；
 - [ ] 切到亮色/暗色、把「外观 → 字体大小」调大，面板底色/描边/按钮与正文字号随之变化，不需要刷新；
 - [ ] 「原文 / 增强后」同时可见，标签与改动对得上；
+- [ ] 增强后里的新增片段有背景高亮、删除片段有删除线，图例（新增/删除/未变）可见；
+- [ ] 增强结果里出现来自工作区文件的函数/类/变量名时带下划线，悬浮显示 `≈ 文件:行（附近 ±3 行）`；
+- [ ] 设置页默认不显示上下文三参数；打开「读取工作区上下文」后出现「最多文件数 / 每文件行数 / 总 token 上限」，刷新后保持；
+- [ ] 草稿提到工作区里的真实文件路径，开启感知后结果下方出现审计清单（逐文件行数/tokens、总量、工作区根）；文件本身未被修改；
+- [ ] 关闭感知开关后，结果下方不出现审计清单，且请求不读取任何文件；
+- [ ] 草稿以 `/goal` 开头时，审计清单显示命令名与命令描述（注册表不可用则为通用文案）；命令前缀写回后原样保留；
+- [ ] 感知读取失败（无会话/无工作区/不可读文件）时仍正常出改写结果，只在审计清单里显示降级原因；
 - [ ] 应用后草稿变化，撤销可恢复；
 - [ ] 点外部 / `Esc` / 取消 三者在关闭后草稿一字节不变；
 - [ ] 窄窗口（卡片 < 560px）退化为图标；
@@ -66,6 +139,10 @@
 - 外观跟随是"读原生快照 + 监听"的被动跟随：插件只消费 `theme/change` 与 `body` 上的原生变量，不自己解析 `system` 偏好、也不写主题令牌，所以不会和 DSH 外观设置打架（详见开发文档 §5.6.2、§5.6.3）。
 - 设置页不能代替 DSH 设置弹窗的开关：插件拿不到设置弹窗 store，`settings.launcher` 为 single 槽已被官方占用，`ctx.layout.selectPanel` 只认已注册的 main panel——因此齿轮打开的是"面板内设置页"，同时把同一组件注册进设置栏（详见开发文档 §5.7）。
 - 通道 A/B 仅保留设计与骨架，本环境未验证。
+- 工作区感知只覆盖当前会话工作区内的文本文件：按草稿里的路径与关键词匹配（最多 6 条提示），越界、二进制、超大或位于排除目录（`node_modules`、`dist` 等）的文件会被跳过并计入 `skippedFiles`；感知读取失败只降级为「无上下文」，不会中断改写。
+- 感知关闭时 Host 响应里不出现 `context` / `symbols` 字段（客户端以 `context === undefined` 判定未启用）；开启但没匹配到文件时返回 `context.enabled=false` 的审计对象。这两条是契约规定行为，不是缺陷。
+- 命令描述以命令注册表为准；取不到时 `command.source='fallback'`、描述为通用文案，本地兜底表只用于 system 语义注入。
+- 感知能力的实现依据是宿主只读 API 调研（[docs/dev/context-facts.md](dev/context-facts.md)）与接口契约（[docs/dev/awareness-contract.md](dev/awareness-contract.md)）；这两份文档是设计事实来源，改动实现时需同步核对。
 - 本包不含构建脚本与第三方依赖；`client.js` 由 `window.__ModuleLoader__` 直接加载。
 
 ## 文件
@@ -79,5 +156,7 @@
 | `locale/zh.json` / `locale/en.json` | Plugins 列表里的标题、描述与详情链接 |
 | `icon.svg` | 插件图标 |
 | `docs/DETAIL.md` | 本文件 |
+| `docs/dev/context-facts.md` | 宿主只读上下文与 `/` 命令 API 的调研事实（带 asar 路径与行号） |
+| `docs/dev/awareness-contract.md` | 感知 / 命令 / diff / 悬浮提示的接口契约 |
 | `test/host.mjs` | Host 半单测（伪造 `ctx` / `req` / `res`） |
 | `test/smoke.mjs` | 无需浏览器的冒烟测试（伪造 ModuleLoader/React） |

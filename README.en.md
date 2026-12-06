@@ -41,6 +41,11 @@ The plugin settings page, opened from the gear in the panel footer and also moun
 | **Two-step confirm, no wasted tokens** | The chip only opens a confirm view (original draft + `Cancel` / `Start`). The model runs only after you click Start. Cancel, `Esc`, or clicking outside costs nothing. |
 | **LLM by default** | The host half registers a same-origin route and rewrites with the current default model (`agentDefaultModel`). When no model is usable it falls back to local rules and says so in the panel. |
 | **Model picker** | The panel's top-right corner lists available models; the first entry is "follow default". Switching affects only the next request and never triggers one. The choice is stored in `localStorage` and falls back automatically when a model disappears. |
+| **Workspace awareness (read-only, opt-in)** | When **Read workspace context** is enabled in settings, the host half searches the **current session workspace** for paths/keywords from the draft and reads the matching text snippets for that one request. Off by default; while off it makes zero filesystem calls. |
+| **Audit list** | Below the result it lists exactly which files were read, each file's line and token counts, the totals, the workspace root, truncation, and skip reasons. |
+| **Slash-command semantics** | When the draft starts with `/goal`, `/plan`, etc., the host half reads the command description from the command registry and injects it into the system prompt. If the registry is unavailable, `command.source='fallback'`, the description becomes a generic message, and the local fallback table only feeds command semantics into the system prompt; the command prefix stays untouched. |
+| **Semantic diff** | The **Improved** side marks additions/removals with token-level LCS (whitespace collapsed in the output, CJK split per character, very long text downgraded to line level) plus an Added / Removed / Unchanged legend. |
+| **Hover position hints** | Function, class, and variable names that came from workspace files are underlined in the improved text; hovering shows `≈ file:line (±3 lines)` so you can check the source. |
 | **Works with prefixes** | When the draft starts with a `/goal` or `/plan` command, or leading `@file` reference chips, only the body after them is rewritten and written back; the command and references stay exactly as they were. |
 | **Never covers the input** | The panel floats **outside** the composer card (below it when there is room, above otherwise), so it never covers the draft you are typing. |
 | **Follows the theme** | Light/dark, body font size, and control sizing follow the DSH appearance settings; `color-scheme` is mirrored when the panel portals to `body`. |
@@ -77,6 +82,7 @@ Gear at the panel's bottom-left, or DSH Settings -> Prompt enhance:
 
 - **Appearance**: font size (follow UI / compact / standard), language (CN / EN, plus "follow DSH language").
 - **Details**: enhancement mode (auto / model only / rules only), request timeout (10 / 20 / 30 s), show debug information, reset to defaults.
+- **Workspace context** (off by default): only after enabling it does the host read files from the current session workspace. Three parameters appear only while it is on: max files **3 / 5 / 8** (default **5**), lines per file **40 / 80 / 160** (default **80**), total token budget **400 / 800 / 1200** (default **800**). The host also enforces hard caps (8 files, 160 lines, 1200 tokens) and clamps anything above them. This capability is **read-only**: it never writes to or modifies the workspace.
 
 Settings live in `localStorage` under `prompt-enhance:settings`; the model choice lives under `prompt-enhance:model`.
 
@@ -93,6 +99,8 @@ Client (client.js)                      Host (index.js)
 - The **client half** only uses the slot service and `InputActions` (`insertText` / `setDraft`); it cannot reach a model directly.
 - The **host half** exposes a same-origin route with `ctx.webServer.register` (primary `/api/prompt-enhance/enhance`, backup `/x-prompt-enhance/enhance` that bypasses the gateway prefix routes) and calls `ctx.llm.stream` inside it.
 - The client probes channels in order: Remote -> `host.call` -> same-origin HTTP -> local rules; the first failure falls back and labels the result.
+- With workspace awareness enabled, before calling the model the host half collects context **read-only** through `workspaceFiles` / `fs` (workspace double fencing, a separate 2.5 s timeout, three budgets). Any read failure becomes an audit field only; it never changes the rewrite result or the HTTP status.
+- When awareness is off, the host response contains **no** `context` field at all (rather than `context.enabled=false`); the client treats `context === undefined` as "awareness not enabled". With the switch on but no matching files, it returns an audit object with `context.enabled=false`.
 
 Design notes, per-round field notes, and code excerpts live in the [development document](docs/prompt-enhance-plugin-dev.md); installation details and limits in [docs/DETAIL.md](docs/DETAIL.md).
 
@@ -118,12 +126,14 @@ node test/host.mjs      # host half: routes, auth, limits, timeout, cancel, mode
 node test/smoke.mjs     # client half: package metadata, slot registration, rendering, positioning, engines, settings
 ```
 
-Current assertion counts: `host` 56, `smoke` 201. The tests never touch a real browser or the network. CI runs the same two commands on Node 20 / 22 / 24 ([workflow](.github/workflows/ci.yml)).
+Current assertion counts: `host` 140, `smoke` 271. The tests never touch a real browser or the network. CI runs the same two commands on Node 20 / 22 / 24 ([workflow](.github/workflows/ci.yml)).
 
 ## Known limits
 
 - The panel portals to `body`, so it is not clipped by the composer card; the cost is manual positioning (see development document section 5.2).
 - A reference chip sitting in the *middle* of the body is not supported: only contiguous leading prefixes are rewritten, and the button explains why.
+- Workspace awareness covers text files inside the current session workspace only: it matches paths and keywords from the draft (at most 6 hints); files that are outside the workspace, binary, too large, or under excluded directories (`node_modules`, `dist`, etc.) are skipped and counted in the audit list. A failed read degrades to "no context" and never blocks the rewrite.
+- Command descriptions come from the command registry. When the registry is unavailable, `command.source='fallback'` and the description is the generic "Command description unavailable"; the local fallback table is only used to inject command semantics into the system prompt, never displayed in the panel.
 - The model channel needs a default model configured in DSH; without one you only get rule results, labelled "local rules".
 - The plugin settings page cannot replace DSH's own settings dialog (there is no public API to open it); use the gear or the Settings sidebar.
 
@@ -131,6 +141,8 @@ Current assertion counts: `host` 56, `smoke` 201. The tests never touch a real b
 
 - The plugin collects and reports nothing; there is no telemetry.
 - Rewrite requests go only to the DSH host's same-origin route, and DSH performs them with the model you configured. Draft text never leaves the existing DSH path.
+- **What is sent to the model**: the draft body; when workspace awareness is on and files match, the **matching file snippets and their relative paths** (for example lines 12–91 of `src/app.js`), plus the command name (such as `goal`) and its description. Never the whole workspace, and never unmatched files.
+- **Workspace awareness is off by default**: while off it reads no files and makes zero filesystem calls. When on, access is read-only (`fs.resolve` / `fs.contains` + `workspaceFiles.read/search`); it never writes, modifies, or deletes anything in the workspace.
 - Settings and the model choice stay in local `localStorage`.
 
 ## Publishing a new version (maintainers)

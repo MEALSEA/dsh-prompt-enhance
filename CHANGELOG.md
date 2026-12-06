@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+### 新增
+
+- 工作区/文件感知（只读、默认关闭）：设置页可打开「读取工作区上下文」，Host 半按草稿里的路径与关键词在**当前会话工作区**内搜索并读取文本片段（最多文件数、每文件行数、总 token 三层预算）；读取经 `fs.resolve` + `fs.contains` 读前/读后双重围栏，只调用 `workspaceFiles.read/search/list`，不写入、不修改工作区。默认关闭时对文件系统零调用。
+- 审计清单：预览/冲突态在结果下方展示实际读取的文件、每个文件的行数与 tokens、总量、工作区根、来源（当前/历史会话）、截断与跳过/错误原因，所有读取可核对。
+- `/` 命令语义感知：草稿以 `/goal`、`/plan` 等命令开头时，从命令注册表读取描述并注入 system 提示词；命令前缀仍原样保留。
+- 语义级 diff：增强后按 token 级 LCS 标出新增/删除（输出时压缩空白、中文按字切分、超 400 token 自动降级为行级），带「新增 / 删除 / 未变」图例与删除线/背景高亮。
+- 悬浮位置提示：增强结果中来自工作区文件的函数/类/变量名整词匹配并加下划线，悬浮显示 `≈ 文件:行（附近 ±3 行）`；提示只影响渲染，写回与撤销仍使用纯文本。
+- 设置新增工作区上下文参数：`awareness` 默认 `off`；`contextTokens` 默认 800（400 / 800 / 1200）；`contextLines` 默认 80（40 / 80 / 160）；`contextFiles` 默认 5（3 / 5 / 8）。旧设置读取时自动补齐默认值，`localStorage` 键不变。
+
 ### 变更
 
 - 仓库更名为 `MEALSEA/dsh-prompt-enhance`（贴合 DSH 插件生态的 `dsh-` 前缀惯例；GitHub 旧链接 301 重定向）。npm 包名不变，仍为 `@mealsea/dsh-prompt-enhance`。
@@ -11,6 +20,17 @@
 - README / README.en 新增「效果」截图两枚：优化面板、插件设置页。
 - 新增 （商店截图清单，catalog 自动读取，无需改 PR）与 180px 商店图标 ；catalog 条目补 。
 - 新增 GitHub Packages 发布流水线（，release 发布时用  推送同一制品）；README 增加 npm 徽章与 GitHub Packages 说明。
+- README / README.en / `docs/DETAIL.md` 增补工作区感知、审计清单、`/` 命令语义、语义 diff、悬浮位置提示与隐私边界说明；`docs/DETAIL.md` 新增「设计取舍」一节，引用 `docs/dev/context-facts.md` 与 `docs/dev/awareness-contract.md`（两份已定稿文档未改动）。
+
+### 说明（已裁定行为）
+
+- 感知关闭时，Host 响应里**不出现** `context` 字段，客户端以 `context === undefined` 判定「未启用感知」；开启开关但未匹配到文件时，才返回 `context.enabled=false` 的审计对象。
+- 命令描述取不到命令注册表时，`command.source='fallback'` 且 `description` 使用通用文案「命令说明不可用」/“Command description unavailable”；本地兜底表只用于向 system 注入命令语义，不作为面板描述展示。
+
+### 测试
+
+- `node test/host.mjs`：140 项断言。
+- `node test/smoke.mjs`：271 项断言。
 
 ## [1.0.1] - 2026-12-05
 

@@ -25,6 +25,90 @@ const MAX_OUTPUT = 12000
 /** 请求标记：provider 扩展按 purpose 区分一次性调用。 */
 const PURPOSE = 'prompt-enhance'
 
+// ---------------------------------------------------------------- 工作区感知常量
+// 设计约束见 docs/dev/awareness-contract.md：只读、双重围栏、预算硬上限、失败不阻断改写。
+// 所有文件访问只走 fs.resolve/contains 与 workspaceFiles.read/list/search，绝不做写操作。
+
+const CONTEXT_DEFAULTS = Object.freeze({ maxFiles: 5, maxLinesPerFile: 80, maxTokens: 800 })
+const CONTEXT_LIMITS = Object.freeze({ maxFiles: 8, maxLinesPerFile: 160, maxTokens: 1200 })
+const CONTEXT_MAX_HINTS = 6
+const CONTEXT_MAX_READ_CANDIDATES = 16
+const CONTEXT_MAX_SYMBOLS = 100
+const CONTEXT_TIMEOUT_MS = 2500
+const CONTEXT_ERROR_MAX = 200
+const CONTEXT_EXTENSIONS = new Set([
+  '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.json', '.md',
+  '.css', '.scss', '.html', '.vue', '.svelte',
+  '.py', '.go', '.rs', '.java', '.kt', '.rb', '.php', '.cs',
+  '.c', '.h', '.cpp', '.hpp', '.sh', '.yml', '.yaml', '.toml',
+])
+const CONTEXT_EXCLUDED_PREFIXES = [
+  '.git/', 'node_modules/', 'dist/', 'build/', 'coverage/',
+  '.next/', '.cache/', 'vendor/', '.agent-teams/',
+]
+/** 这些错误码只表示「该文件不可读」，不算读取通道失败。 */
+const CONTEXT_SKIP_CODES = new Set([
+  'workspace-file/not-text', 'workspace-file/not-regular-file', 'workspace-file/too-large',
+  'workspace-file/outside-workspace', 'FS_NOT_TEXT', 'FS_TOO_LARGE',
+])
+
+/** 草稿关键词里要丢掉的虚词与泛词。 */
+const HINT_STOPWORDS = new Set([
+  'the', 'and', 'for', 'with', 'this', 'that', 'from', 'into', 'when', 'then', 'than', 'have', 'has', 'are', 'was', 'were',
+  'will', 'would', 'should', 'could', 'please', 'help', 'make', 'sure', 'code', 'file', 'files', 'function', 'error', 'bug',
+  'fix', 'use', 'using', 'need', 'want', 'issue', 'problem', 'test', 'change', 'update', 'add', 'remove', 'about', 'your',
+  'you', 'our', 'their', 'there', 'here', 'what', 'why', 'how', 'not', 'but', 'all', 'any', 'can', 'may', 'just', 'like',
+  'get', 'set', 'new', 'old', 'good', 'bad', 'more', 'less', 'only', 'also', 'very', 'some', 'such', 'each', 'other',
+  'which', 'where', 'while', 'after', 'before', 'between', 'over', 'under', 'again', 'still', 'same', 'different',
+  '帮我', '一下', '代码', '这个', '那个', '文件', '函数', '怎么', '可以', '需要', '使用', '问题', '修复', '优化', '修改',
+  '增加', '删除', '看看', '这段', '下面', '上面', '然后', '就是', '还是', '已经', '没有', '一个', '我们', '你们', '他们',
+  '什么', '为什么', '如何', '这里', '那里', '现在', '之前', '之后', '因为', '所以', '但是', '如果', '或者', '以及', '并且',
+])
+
+/** 符号提取规则：每行命中第一条即停止。 */
+const SYMBOL_RULES = [
+  { kind: 'class', re: /^\s*(?:export\s+)?(?:default\s+)?class\s+([A-Za-z_$][\w$]*)/ },
+  { kind: 'function', re: /^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)/ },
+  { kind: 'function', re: /^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:async\s*)?(?:function\b|\([^)]*\)\s*=>|[A-Za-z_$][\w$]*\s*=>)/ },
+  { kind: 'function', re: /^\s*(?:static\s+)?(?:async\s+)?\*?\s*([A-Za-z_$][\w$]*)\s*\([^)]*\)\s*\{/ },
+  { kind: 'variable', re: /^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)\b/ },
+]
+const SYMBOL_RESERVED = new Set([
+  'if', 'for', 'while', 'switch', 'catch', 'return', 'function', 'const', 'let', 'var',
+  'new', 'typeof', 'await', 'async', 'class', 'else',
+])
+
+/**
+ * 内置命令兜底文案：命令注册表不可用时，仍让模型与面板知道用户用的是哪条命令。
+ * 未列出的命令沿用契约里的通用文案。
+ */
+const COMMAND_FALLBACKS = {
+  goal: {
+    zh: '目标模式：围绕一个可持续推进的长期目标工作，直到目标完成。',
+    en: 'Goal mode: keep working toward a long-running objective until it is complete.',
+  },
+  plan: {
+    zh: '计划模式：先给出分步计划，再按计划推进，不直接执行不可逆操作。',
+    en: 'Plan mode: produce a step-by-step plan before acting, and avoid irreversible actions.',
+  },
+  'agent-teams': {
+    zh: '多智能体协作：把任务拆分给团队成员并行推进，并汇总结果。',
+    en: 'Agent teams: split the work across team members in parallel and merge the results.',
+  },
+  compact: {
+    zh: '压缩上下文：把较早的对话折叠为摘要，为后续工作释放上下文空间。',
+    en: 'Compact: fold earlier conversation into a summary to free context for later work.',
+  },
+  feedback: {
+    zh: '反馈：记录用户对产品的问题或建议。',
+    en: 'Feedback: record the user issue or suggestion about the product.',
+  },
+}
+const COMMAND_FALLBACK_TEXT = {
+  zh: '命令说明不可用',
+  en: 'Command description unavailable',
+}
+
 const SYSTEM = {
   zh: [
     '把 <draft> 改写成一条更清晰、更可执行的请求。',
@@ -211,12 +295,16 @@ async function collect(stream) {
  * 优先走 `prepareCall`（由运行时解析鉴权、默认值，并显式选最低思考档）；
  * 老运行时没有该方法时退回裸 `stream`。预算被思考吃光（finish=max-tokens）时翻倍重试一次。
  */
-async function rewrite(ctx, selection, text, locale, signal) {
+async function rewrite(ctx, selection, text, locale, signal, contextBlock, commandNote) {
   const llm = ctx.get('llm')
   if (!llm) throw Object.assign(new Error('llm service unavailable'), { code: 'no_llm' })
 
-  const system = SYSTEM[locale]
-  const messages = [{ role: 'user', content: [{ type: 'text', text }] }]
+  // 命令语义追加在 system 末尾；只读上下文作为独立块放在草稿之前，草稿正文保持原样。
+  const system = commandNote ? SYSTEM[locale] + '\n\n' + commandNote : SYSTEM[locale]
+  const userText = contextBlock
+    ? contextBlock + '\n\n<draft>\n' + text + '\n</draft>'
+    : text
+  const messages = [{ role: 'user', content: [{ type: 'text', text: userText }] }]
   let maxTokens = Math.min(4096, Math.max(512, Math.ceil(text.length * 1.6) + 256))
 
   for (let attempt = 0; ; attempt += 1) {
@@ -268,6 +356,614 @@ function clean(raw) {
   text = text.replace(/^(增强后|改写后|优化后|结果|improved|result|rewritten)\s*[：:]\s*/i, '')
   if (text.length > MAX_OUTPUT) text = text.slice(0, MAX_OUTPUT)
   return text
+}
+
+// ---------------------------------------------------------------- 工作区感知实现
+
+/** 唯一 token 估算公式；参数会被 String() 化。 */
+function estimateTokens(text) {
+  return Math.ceil(String(text == null ? '' : text).length / 3.5)
+}
+
+function clampInt(value, fallback, min, max) {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(max, Math.max(min, Math.floor(n)))
+}
+
+/** 归一化感知请求：缺省关闭；三个预算都夹到硬上限内。 */
+function normalizeAwarenessRequest(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {}
+  return {
+    enabled: source.enabled === true,
+    maxFiles: clampInt(source.maxFiles, CONTEXT_DEFAULTS.maxFiles, 1, CONTEXT_LIMITS.maxFiles),
+    maxLinesPerFile: clampInt(source.maxLinesPerFile, CONTEXT_DEFAULTS.maxLinesPerFile, 1, CONTEXT_LIMITS.maxLinesPerFile),
+    maxTokens: clampInt(source.maxTokens, CONTEXT_DEFAULTS.maxTokens, 1, CONTEXT_LIMITS.maxTokens),
+  }
+}
+
+/** 命令名只接受无斜杠、小写、[a-z0-9][a-z0-9_-]{0,63}；其余一律视为未提供。 */
+function normalizeCommandName(raw) {
+  if (typeof raw !== 'string') return ''
+  const name = raw.trim().replace(/^\/+/, '').toLowerCase()
+  return /^[a-z0-9][a-z0-9_-]{0,63}$/.test(name) ? name : ''
+}
+
+function normalizeSessionId(raw) {
+  if (typeof raw !== 'string') return null
+  const id = raw.trim()
+  return id && id.length <= 256 ? id : null
+}
+
+function normalizeRelPath(path) {
+  return String(path == null ? '' : path).replace(/\\/g, '/').replace(/^\.\//, '')
+}
+
+function compareText(a, b) {
+  const left = String(a)
+  const right = String(b)
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+function isAbortError(err) {
+  return Boolean(err && (err.code === 'aborted' || err.name === 'AbortError'))
+}
+
+/** 对外回显的预算对象（只含三个上限，不含 enabled）。 */
+function contextBudget(budget) {
+  const source = budget && typeof budget === 'object' ? budget : CONTEXT_DEFAULTS
+  return {
+    maxFiles: clampInt(source.maxFiles, CONTEXT_DEFAULTS.maxFiles, 1, CONTEXT_LIMITS.maxFiles),
+    maxLinesPerFile: clampInt(source.maxLinesPerFile, CONTEXT_DEFAULTS.maxLinesPerFile, 1, CONTEXT_LIMITS.maxLinesPerFile),
+    maxTokens: clampInt(source.maxTokens, CONTEXT_DEFAULTS.maxTokens, 1, CONTEXT_LIMITS.maxTokens),
+  }
+}
+
+/** 会话解析失败时的完整 context（字段一个不少）。 */
+function deniedContext(skipped, sessionId, budget) {
+  return {
+    enabled: false,
+    skipped,
+    error: {
+      code: 'awareness_denied',
+      message: skipped === 'no-session' ? 'sessionId required' : 'session workspace not found',
+    },
+    sessionId: skipped === 'no-session' ? null : sessionId,
+    workspaceRoot: null,
+    source: 'none',
+    skippedFiles: 0,
+    truncated: false,
+    files: [],
+    totalFiles: 0,
+    totalLines: 0,
+    totalTokens: 0,
+    budget: contextBudget(budget),
+  }
+}
+
+/** 采集器自身抛错时的兜底 context（不改 HTTP 状态）。 */
+function failedAwarenessContext(sessionId, budget, skipped, message) {
+  return {
+    enabled: false,
+    skipped,
+    error: {
+      code: 'awareness_failed',
+      message: String(message == null ? '' : message).slice(0, CONTEXT_ERROR_MAX) || 'context collection failed',
+    },
+    sessionId: typeof sessionId === 'string' ? sessionId : null,
+    workspaceRoot: null,
+    source: 'none',
+    skippedFiles: 0,
+    truncated: false,
+    files: [],
+    totalFiles: 0,
+    totalLines: 0,
+    totalTokens: 0,
+    budget: contextBudget(budget),
+  }
+}
+
+/**
+ * 只解析会话的工作区根：live 会话 header.cwd → 持久化快照 header.cwd。
+ * 不读 sessions.list()，不读 workspaceRegistry，不猜 sandboxPolicy 的根。
+ */
+async function resolveWorkspace(ctx, sessionId, signal) {
+  if (typeof sessionId !== 'string' || !sessionId.trim()) return { ok: false, skipped: 'no-session' }
+  const id = sessionId.trim()
+  let live
+  try {
+    const sessions = ctx.get('sessions')
+    live = sessions && typeof sessions.get === 'function' ? sessions.get(id) : undefined
+  } catch {
+    live = undefined
+  }
+  const liveCwd = live && live.header && typeof live.header.cwd === 'string' && live.header.cwd.trim()
+    ? live.header.cwd
+    : ''
+  if (liveCwd) return { ok: true, sessionId: id, workspaceRoot: liveCwd, source: 'live' }
+  if (signal && signal.aborted) return { ok: false, skipped: 'no-workspace' }
+
+  let persistedCwd = ''
+  try {
+    const persistence = ctx.get('sessionPersistence')
+    const snapshot = persistence && typeof persistence.stat === 'function'
+      ? await persistence.stat(id, { signal })
+      : undefined
+    if (snapshot && snapshot.header && typeof snapshot.header.cwd === 'string' && snapshot.header.cwd.trim()) {
+      persistedCwd = snapshot.header.cwd
+    }
+  } catch {
+    persistedCwd = ''
+  }
+  if (persistedCwd) return { ok: true, sessionId: id, workspaceRoot: persistedCwd, source: 'persisted' }
+  return { ok: false, skipped: 'no-workspace' }
+}
+
+/**
+ * 从草稿里提取最多 6 条搜索提示：先路径、后术语；术语按出现次数/长度/字典序排序。
+ * @returns {Array<{ kind: 'path' | 'term', text: string, lower: string }>}
+ */
+function extractContextHints(text) {
+  const source = String(text == null ? '' : text)
+  const hints = []
+  const seen = new Set()
+  const push = (kind, value) => {
+    if (hints.length >= CONTEXT_MAX_HINTS) return
+    const normalized = kind === 'path' ? normalizeRelPath(value) : String(value).toLowerCase()
+    if (!normalized) return
+    const key = kind + '\0' + normalized.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
+    hints.push({ kind, text: normalized, lower: normalized.toLowerCase() })
+  }
+
+  const pathPattern = /[A-Za-z0-9_.@/\\-]+\.[A-Za-z0-9]{1,8}/g
+  let match
+  while ((match = pathPattern.exec(source)) !== null) {
+    if (hints.length >= CONTEXT_MAX_HINTS) break
+    const raw = match[0]
+    if (raw.length < 3 || raw.length > 240) continue
+    if (raw.startsWith('/') || /^[A-Za-z]:[\\/]/.test(raw)) continue
+    const dot = raw.lastIndexOf('.')
+    const ext = '.' + raw.slice(dot + 1).toLowerCase()
+    if (!CONTEXT_EXTENSIONS.has(ext)) continue
+    push('path', raw)
+  }
+  if (hints.length >= CONTEXT_MAX_HINTS) return hints
+
+  const counts = new Map()
+  const addTerm = (raw) => {
+    const value = String(raw).toLowerCase()
+    if (value.length < 3 || /^[0-9]+$/.test(value) || HINT_STOPWORDS.has(value)) return
+    counts.set(value, (counts.get(value) || 0) + 1)
+  }
+  const asciiPattern = /[A-Za-z_$][A-Za-z0-9_$]{2,}/g
+  while ((match = asciiPattern.exec(source)) !== null) addTerm(match[0])
+  const cjkPattern = /[\u3400-\u9FFF]{2,8}/g
+  while ((match = cjkPattern.exec(source)) !== null) addTerm(match[0])
+
+  const ranked = [...counts.keys()].sort((a, b) =>
+    counts.get(b) - counts.get(a) || b.length - a.length || compareText(a, b))
+  for (const term of ranked) {
+    push('term', term)
+    if (hints.length >= CONTEXT_MAX_HINTS) break
+  }
+  return hints
+}
+
+/** 候选路径必须扩展名允许、不在排除目录、不是压缩产物；越界由预围栏负责。 */
+function contextPathAllowed(rawPath) {
+  const rel = normalizeRelPath(rawPath)
+  if (!rel) return false
+  const lower = rel.toLowerCase()
+  for (const prefix of CONTEXT_EXCLUDED_PREFIXES) {
+    if (lower.startsWith(prefix)) return false
+  }
+  const base = lower.slice(lower.lastIndexOf('/') + 1)
+  if (base.endsWith('.min.js') || base.endsWith('.min.css')) return false
+  const dot = base.lastIndexOf('.')
+  if (dot < 0) return false
+  return CONTEXT_EXTENSIONS.has(base.slice(dot))
+}
+
+/** 单条 hint 对候选路径的路径分（按契约顺序短路）。 */
+function contextFileScore(hint, relPath) {
+  const path = normalizeRelPath(relPath)
+  const lowerPath = path.toLowerCase()
+  const lower = String(hint && hint.lower != null ? hint.lower : '').toLowerCase()
+  if (!lower) return 0
+  if (hint.kind === 'path') {
+    if (path === hint.text || path.endsWith('/' + hint.text) || path.endsWith(hint.text)) return 150
+  }
+  const base = lowerPath.slice(lowerPath.lastIndexOf('/') + 1)
+  const dot = base.lastIndexOf('.')
+  const stem = dot > 0 ? base.slice(0, dot) : base
+  if (stem === lower) return 100
+  if (stem.includes(lower)) return 60
+  if (lowerPath.includes(lower)) return 25
+  return 5
+}
+
+/** 非重叠计数；空针返回 0。 */
+function countOccurrences(haystack, needle) {
+  const source = String(haystack == null ? '' : haystack)
+  const target = String(needle == null ? '' : needle)
+  if (!target) return 0
+  let count = 0
+  let from = 0
+  for (;;) {
+    const at = source.indexOf(target, from)
+    if (at === -1) break
+    count += 1
+    from = at + target.length
+  }
+  return count
+}
+
+/**
+ * 只读上下文采集：搜索候选 → 双重围栏 → 行窗口读取 → 预算截断 → 符号提取。
+ * 契约上永不 throw；失败一律折成带 error 的完整 context。
+ * @returns {Promise<{ context: object, symbols: object[], texts: Map<string, string> }>}
+ */
+async function collectContext(ctx, scope, prompt, budget, signal) {
+  const sessionId = scope && typeof scope.sessionId === 'string' ? scope.sessionId : null
+  const workspaceRoot = scope && typeof scope.workspaceRoot === 'string' ? scope.workspaceRoot : null
+  const source = scope && scope.source === 'persisted' ? 'persisted' : 'live'
+  const wfScope = { sessionId, workspaceRoot }
+  const echoBudget = contextBudget(budget)
+
+  let searchFailures = 0
+  let readFailures = 0
+  let skippedFiles = 0
+  let truncated = false
+  let aborted = false
+
+  const empty = (flagged) => ({
+    context: {
+      enabled: false,
+      sessionId,
+      workspaceRoot,
+      source,
+      skippedFiles,
+      truncated: flagged === true,
+      files: [],
+      totalFiles: 0,
+      totalLines: 0,
+      totalTokens: 0,
+      budget: echoBudget,
+    },
+    symbols: [],
+    texts: new Map(),
+  })
+
+  const failed = (skipped, message, skippedCount) => ({
+    context: {
+      enabled: false,
+      skipped,
+      error: {
+        code: 'awareness_failed',
+        message: String(message == null ? '' : message).slice(0, CONTEXT_ERROR_MAX) || 'context collection failed',
+      },
+      sessionId,
+      workspaceRoot,
+      source,
+      skippedFiles: typeof skippedCount === 'number' ? skippedCount : skippedFiles,
+      truncated,
+      files: [],
+      totalFiles: 0,
+      totalLines: 0,
+      totalTokens: 0,
+      budget: echoBudget,
+    },
+    symbols: [],
+    texts: new Map(),
+  })
+
+  try {
+    const hints = extractContextHints(prompt)
+    if (hints.length === 0) return empty(false)
+
+    const wf = ctx.get('workspaceFiles')
+    if (!wf || typeof wf.read !== 'function') return failed('read-failed', 'workspace files service unavailable')
+
+    const candidates = new Map()
+    const addCandidate = (rawPath) => {
+      const rel = normalizeRelPath(rawPath)
+      if (!rel || candidates.has(rel) || !contextPathAllowed(rel)) return
+      candidates.set(rel, true)
+    }
+    for (const hint of hints) {
+      if (hint.kind === 'path') addCandidate(hint.text)
+    }
+
+    let searchDetail = ''
+    let listingTruncated = false
+    if (typeof wf.search === 'function') {
+      for (const hint of hints) {
+        if (signal && signal.aborted) { aborted = true; break }
+        try {
+          const found = await wf.search(wfScope, {
+            query: hint.text,
+            excludedPaths: [],
+            includeHidden: false,
+            respectGitignore: true,
+          }, signal)
+          const matches = found && Array.isArray(found.matches) ? found.matches : []
+          for (const item of matches) {
+            if (item && item.type === 'file' && typeof item.path === 'string') addCandidate(item.path)
+          }
+        } catch (err) {
+          if (isAbortError(err) || (signal && signal.aborted)) { aborted = true; break }
+          searchFailures += 1
+          if (!searchDetail) searchDetail = failureMessage(err)
+        }
+      }
+    } else if (typeof wf.list === 'function') {
+      try {
+        const listing = await wf.list(wfScope, '.', signal)
+        const entries = listing && Array.isArray(listing.entries) ? listing.entries : []
+        for (const entry of entries) {
+          if (entry && entry.type === 'file' && typeof entry.name === 'string') addCandidate(entry.name)
+        }
+        if (listing && listing.truncated === true) listingTruncated = true
+      } catch (err) {
+        if (isAbortError(err) || (signal && signal.aborted)) aborted = true
+        else { searchFailures += 1; searchDetail = failureMessage(err) }
+      }
+    } else {
+      searchFailures += 1
+      searchDetail = 'workspace search unavailable'
+    }
+
+    if (aborted) return failed('search-failed', 'context collection aborted' + (searchDetail ? ': ' + searchDetail : ''))
+    if (candidates.size === 0) {
+      if (searchFailures > 0) return failed('search-failed', searchDetail || 'workspace search failed')
+      return empty(false)
+    }
+
+    const fsService = ctx.get('fs')
+    if (!fsService || typeof fsService.resolve !== 'function' || typeof fsService.contains !== 'function') {
+      return failed('read-failed', 'file system service unavailable', candidates.size)
+    }
+    let root
+    try {
+      root = await fsService.resolve(workspaceRoot)
+    } catch (err) {
+      return failed('read-failed', 'workspace root unavailable: ' + failureMessage(err), candidates.size)
+    }
+
+    const ranked = [...candidates.keys()].map((relPath) => {
+      let pathScore = 0
+      for (const hint of hints) pathScore += contextFileScore(hint, relPath)
+      return { path: relPath, pathScore }
+    }).sort((a, b) => b.pathScore - a.pathScore || compareText(a.path, b.path))
+      .slice(0, Math.min(CONTEXT_MAX_READ_CANDIDATES, budget.maxFiles * 2))
+
+    const read = []
+    let readDetail = ''
+    for (const candidate of ranked) {
+      if (signal && signal.aborted) { aborted = true; break }
+
+      // 预围栏：workspaceFiles.read 服务层不围栏，这里必须先自己挡一次。
+      let target
+      try {
+        target = await fsService.resolve(candidate.path, { cwd: workspaceRoot })
+      } catch {
+        skippedFiles += 1
+        readFailures += 1
+        continue
+      }
+      if (!fsService.contains(root, target)) { skippedFiles += 1; continue }
+
+      let page
+      try {
+        page = await wf.read(wfScope, candidate.path, { offset: 1, limit: budget.maxLinesPerFile }, signal)
+      } catch (err) {
+        if (isAbortError(err) || (signal && signal.aborted)) { aborted = true; break }
+        const code = err && typeof err.code === 'string' ? err.code : ''
+        skippedFiles += 1
+        if (!CONTEXT_SKIP_CODES.has(code)) {
+          readFailures += 1
+          if (!readDetail) readDetail = failureMessage(err)
+        }
+        continue
+      }
+
+      if (!page || typeof page.text !== 'string') { skippedFiles += 1; readFailures += 1; continue }
+      if (typeof page.absolutePath !== 'string' || !page.absolutePath) { skippedFiles += 1; continue }
+
+      // 后围栏：用服务返回的 absolutePath 再复核一次，防止符号链接/短名绕过。
+      let targetAfter
+      try {
+        targetAfter = await fsService.resolve(page.absolutePath)
+      } catch {
+        skippedFiles += 1
+        continue
+      }
+      if (!fsService.contains(root, targetAfter)) { skippedFiles += 1; continue }
+
+      if (page.lines === 0) continue
+      if (!Number.isFinite(page.lines) || page.lines < 0) { skippedFiles += 1; readFailures += 1; continue }
+      if (page.text.indexOf('\u0000') !== -1) { skippedFiles += 1; continue }
+
+      const tokens = estimateTokens(page.text)
+      const haystack = page.text.toLowerCase()
+      let hits = 0
+      for (const hint of hints) hits += Math.min(20, countOccurrences(haystack, hint.lower))
+      const contentScore = Math.min(40, hits * 2)
+      const startLine = Number.isFinite(page.offset) ? page.offset : 1
+      const lines = page.lines
+      read.push({
+        file: {
+          path: candidate.path,
+          absolutePath: page.absolutePath,
+          startLine,
+          endLine: startLine + lines - 1,
+          lines,
+          tokens,
+          score: candidate.pathScore + contentScore,
+        },
+        text: page.text,
+        tokens,
+        eof: page.eof !== false,
+      })
+    }
+
+    read.sort((a, b) => b.file.score - a.file.score || compareText(a.file.path, b.file.path))
+
+    const files = []
+    const texts = new Map()
+    let totalTokens = 0
+    let budgetExhausted = false
+    for (const item of read) {
+      if (files.length >= budget.maxFiles) { truncated = true; break }
+      if (totalTokens + item.tokens > budget.maxTokens) {
+        truncated = true
+        if (files.length === 0) budgetExhausted = true
+        break
+      }
+      if (!item.eof) truncated = true
+      files.push(item.file)
+      texts.set(item.file.path, item.text)
+      totalTokens += item.tokens
+    }
+    if (listingTruncated && files.length > 0) truncated = true
+
+    const totalLines = files.reduce((sum, file) => sum + file.lines, 0)
+    const context = {
+      enabled: files.length > 0,
+      sessionId,
+      workspaceRoot,
+      source,
+      skippedFiles,
+      truncated,
+      files,
+      totalFiles: files.length,
+      totalLines,
+      totalTokens,
+      budget: echoBudget,
+    }
+    if (files.length === 0) {
+      if (readFailures > 0) {
+        context.skipped = 'read-failed'
+        context.error = {
+          code: 'awareness_failed',
+          message: ('read failed' + (readDetail ? ': ' + readDetail : '')).slice(0, CONTEXT_ERROR_MAX),
+        }
+      } else if (aborted) {
+        context.skipped = 'read-failed'
+        context.error = { code: 'awareness_failed', message: 'context collection aborted' }
+      } else if (searchFailures > 0) {
+        context.skipped = 'search-failed'
+        context.error = { code: 'awareness_failed', message: (searchDetail || 'workspace search failed').slice(0, CONTEXT_ERROR_MAX) }
+      } else if (budgetExhausted) {
+        context.skipped = 'budget-exhausted'
+      }
+    } else if (searchFailures + readFailures > 0 || aborted) {
+      context.error = { code: 'awareness_failed', message: 'partial context' }
+    }
+
+    return {
+      context,
+      symbols: files.length > 0 ? extractSymbols(files, texts) : [],
+      texts,
+    }
+  } catch (err) {
+    return failed('read-failed', failureMessage(err))
+  }
+}
+
+/** 从已纳入的行窗口里提符号；行号是文件内绝对行号。 */
+function extractSymbols(files, texts) {
+  const found = []
+  const seen = new Set()
+  for (const file of Array.isArray(files) ? files : []) {
+    if (!file || typeof file.path !== 'string') continue
+    const text = texts && typeof texts.get === 'function' ? texts.get(file.path) : ''
+    if (typeof text !== 'string' || !text) continue
+    const lines = text.split('\n')
+    for (let index = 0; index < lines.length; index += 1) {
+      const lineText = lines[index]
+      for (const rule of SYMBOL_RULES) {
+        const match = rule.re.exec(lineText)
+        if (!match) continue
+        const name = match[1]
+        if (!name || SYMBOL_RESERVED.has(name)) break
+        const key = file.path + '\0' + name
+        if (seen.has(key)) break
+        seen.add(key)
+        found.push({
+          name,
+          kind: rule.kind,
+          file: file.path,
+          line: (Number.isFinite(file.startLine) ? file.startLine : 1) + index,
+        })
+        break
+      }
+    }
+  }
+  found.sort((a, b) => compareText(a.file, b.file) || a.line - b.line || compareText(a.name, b.name))
+  return found.slice(0, CONTEXT_MAX_SYMBOLS)
+}
+
+/** 把只读上下文拼成模型请求里的块；文件内容绝不进入响应。 */
+function buildContextBlock(context, texts, locale) {
+  if (!context || !context.enabled || !Array.isArray(context.files) || context.files.length === 0) return ''
+  const header = locale === 'en'
+    ? 'Read-only context from the current workspace. Use it only to resolve references in the draft; do not modify these files and do not answer or repeat this content.'
+    : '以下是当前工作区的只读上下文，仅用于理解草稿中的指代；不要修改这些文件，也不要回答或复述这些内容。'
+  const body = context.files.map((file) => {
+    const text = String(texts && typeof texts.get === 'function' ? texts.get(file.path) || '' : '').replace(/\n$/, '')
+    const path = String(file.path).replace(/"/g, '&quot;')
+    return '<file path="' + path + '" lines="' + file.startLine + '-' + file.endLine + '">\n' + text + '\n</file>'
+  }).join('\n\n')
+  return '<workspace-context>\n' + header + '\n\n' + body + '\n</workspace-context>'
+}
+
+/**
+ * 命令描述：优先命令注册表（需要 Agent）；取不到就降级。
+ * fallback 时用契约规定的通用文案，命令语义由 COMMAND_FALLBACKS 注入 system 提示词。
+ */
+function resolveCommand(ctx, sessionId, commandName, locale) {
+  const name = normalizeCommandName(commandName)
+  if (!name) return null
+  let descriptor = null
+  if (typeof sessionId === 'string' && sessionId) {
+    try {
+      const agents = ctx.get('agents')
+      const agent = agents && typeof agents.get === 'function' ? agents.get(sessionId) : undefined
+      const commands = ctx.get('commands')
+      const list = agent && commands && typeof commands.list === 'function' ? commands.list(agent) : null
+      if (Array.isArray(list)) {
+        descriptor = list.find((item) => item
+          && typeof item.name === 'string'
+          && item.name.toLowerCase() === name
+          && typeof item.description === 'string'
+          && item.description.trim()) || null
+      }
+    } catch {
+      descriptor = null
+    }
+  }
+  if (descriptor) {
+    return { name, description: descriptor.description.trim().slice(0, 300), source: 'registry' }
+  }
+  return { name, description: COMMAND_FALLBACK_TEXT[locale], source: 'fallback' }
+}
+
+/** 把命令语义注入 system 提示词；只在请求带有效命令名时生效。 */
+function commandSystemNote(command, locale) {
+  const label = '/' + command.name
+  const table = command.source === 'fallback' ? COMMAND_FALLBACKS[command.name] : null
+  const semantics = table
+    ? table[locale === 'en' ? 'en' : 'zh']
+    : String(command.description == null ? '' : command.description).replace(/\s+/g, ' ').slice(0, 300)
+  if (locale === 'en') {
+    return 'The draft starts with the ' + label + ' command. Command semantics: ' + semantics
+      + ' Keep the rewrite consistent with this command and do not invent parameters it does not have.'
+  }
+  return '草稿以 ' + label + ' 命令开头。该命令的语义：' + semantics
+    + ' 改写时请与这个命令的语义保持一致，不要虚构它没有的参数。'
 }
 
 /** 模型清单：`GET`，返回默认模型与可选列表；面板据此渲染右上角选择器。 */
@@ -333,6 +1029,16 @@ async function handle(ctx, req, res) {
     return
   }
 
+  const locale = localeOf(payload.locale)
+  const awareness = normalizeAwarenessRequest(payload.awareness)
+  const sessionId = normalizeSessionId(payload.sessionId)
+  const command = resolveCommand(ctx, sessionId, payload.commandName, locale)
+  const commandNote = command ? commandSystemNote(command, locale) : ''
+
+  let context
+  let symbols = []
+  let contextBlock = ''
+
   const controller = new AbortController()
   const onClose = () => {
     if (!res.writableEnded) controller.abort()
@@ -341,13 +1047,44 @@ async function handle(ctx, req, res) {
   const timer = setTimeout(() => controller.abort(), CALL_TIMEOUT_MS)
 
   try {
-    const raw = await rewrite(ctx, selection, text, localeOf(payload.locale), controller.signal)
+    // 默认关：awareness.enabled=false 时一次 workspaceFiles/fs 调用都不发生。
+    if (awareness.enabled) {
+      const awarenessCtrl = new AbortController()
+      const awarenessTimer = setTimeout(() => awarenessCtrl.abort(), CONTEXT_TIMEOUT_MS)
+      const onOuterAbort = () => awarenessCtrl.abort()
+      controller.signal.addEventListener('abort', onOuterAbort)
+      try {
+        const workspace = await resolveWorkspace(ctx, sessionId, awarenessCtrl.signal)
+        if (workspace.ok) {
+          const collected = await collectContext(ctx, workspace, text, awareness, awarenessCtrl.signal)
+          context = collected.context
+          symbols = collected.symbols
+          contextBlock = buildContextBlock(context, collected.texts, locale)
+        } else {
+          context = deniedContext(workspace.skipped, sessionId, awareness)
+        }
+      } catch (err) {
+        // 采集是增强项：任何异常都折成审计字段，绝不改变本次改写的结果。
+        context = failedAwarenessContext(sessionId, awareness, 'read-failed', failureMessage(err))
+      } finally {
+        clearTimeout(awarenessTimer)
+        controller.signal.removeEventListener('abort', onOuterAbort)
+      }
+    }
+
+    const raw = await rewrite(ctx, selection, text, locale, controller.signal, contextBlock, commandNote)
     const output = clean(raw)
     if (!output) {
       send(res, 502, { code: 'model', message: 'empty after clean: rawLen=' + String(raw).length })
       return
     }
-    send(res, 200, { text: output })
+    const body = { text: output, notes: [] }
+    if (context) {
+      body.context = context
+      body.symbols = symbols
+    }
+    if (command) body.command = command
+    send(res, 200, body)
   } catch (err) {
     // provider 侧和 AbortController 抛的是 AbortError（DOMException，name='AbortError'），
     // 我们自己的中止用 code='aborted'；两者都映射成 499，让客户端知道是"被取消"而非"模型坏了"。
@@ -395,4 +1132,24 @@ export function apply(ctx) {
       }
     }
   })
+}
+
+/**
+ * 内部纯函数的测试入口（供 `test/host.mjs` 直接验证，不属于对外 HTTP 契约）。
+ * 只导出纯函数与常量，不暴露 ctx 或任何宿主状态。
+ */
+export const __test__ = {
+  estimateTokens,
+  normalizeAwarenessRequest,
+  normalizeCommandName,
+  resolveWorkspace,
+  extractContextHints,
+  contextFileScore,
+  countOccurrences,
+  extractSymbols,
+  buildContextBlock,
+  resolveCommand,
+  collectContext,
+  CONTEXT_DEFAULTS,
+  CONTEXT_LIMITS,
 }
