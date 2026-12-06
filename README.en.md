@@ -26,7 +26,11 @@ Composer tool row:  [+] [permissions] [Sparkles Improve prompt]        [model v]
 
 ## Demo
 
-The panel: you confirm first, then the model runs, then the draft is written back.
+The entry in the composer tool row: open it, confirm, then the model runs.
+
+![Composer entry](docs/images/chip.png)
+
+The panel: a semantic diff marks what changed, and the list underneath shows the workspace files it read (which file, how many lines, how many tokens, and why anything was skipped).
 
 ![Enhance panel](docs/images/enhance-panel.png)
 
