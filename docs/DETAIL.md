@@ -52,8 +52,19 @@
 2. **候选搜索**：用 `workspaceFiles.search`（不可用时退回 `list`）找候选；排除 `.git/`、`node_modules/`、`dist/`、`build/`、`coverage/`、`vendor/`、`.agent-teams/` 等目录与 `*.min.js` / `*.min.css`。
 3. **排序与限量**：候选按路径分 + 内容命中分排序，最多尝试读取 `min(16, maxFiles × 2)` 个。
 4. **双重围栏**：读前用 `fs.resolve` + `fs.contains` 检查目标仍在工作区内；读后按 `workspaceFiles.read` 返回的 `absolutePath` 再做一次 `fs.contains` 复核（服务层的 `read` 本身不做工作区围栏）。
-5. **行窗口与预算**：用 `workspaceFiles.read(offset=1, limit=maxLinesPerFile)` 只取行窗口；逐文件累计 token，超过 `maxTokens` 或文件数超过 `maxFiles` 即停止并标记 `truncated=true`。
-6. **失败降级**：非文本、超大、越界文件计入 `skippedFiles`。会话/工作区解析失败记为 `awareness_denied`，`skipped` 取 `no-session` 或 `no-workspace`；搜索、读取或预算失败记为 `awareness_failed`，`skipped` 取 `search-failed` / `read-failed` / `budget-exhausted`。这些审计字段**不影响改写结果与 HTTP 状态**。上下文采集有独立 2.5 秒超时，不占用模型请求的超时预算。
+5. **行窗口与预算**：用 `workspaceFiles.read(offset=1, limit=maxLinesPerFile)` 只取一个行窗口；每个候选只读取一次，读到后立刻按剩余预算决定收录、裁剪或跳过（见下节「预算裁剪」）。文件数达到 `maxFiles` 或剩余预算为 0 时停止读取后续候选，并标记 `truncated=true`。
+6. **失败降级**：非文本、超大、越界文件计入 `skippedFiles`。会话/工作区解析失败记为 `awareness_denied`，`skipped` 取 `no-session` 或 `no-workspace`；搜索或读取失败记为 `awareness_failed`，`skipped` 取 `search-failed` / `read-failed`；预算内没有任何可用文件时 `skipped='budget-exhausted'`（见下节）。这些审计字段**不影响改写结果与 HTTP 状态**。上下文采集有独立 2.5 秒超时，不占用模型请求的超时预算。
+
+### 预算裁剪
+
+读取按“读取一次、当场裁剪”处理，避免把整页超预算的真实代码文件直接丢弃：
+
+- 整页 token 数（`ceil(字符数 / 3.5)`）不超过剩余预算时完整收录；恰好等于预算也算放得下。
+- 超出剩余预算时，`trimContextText` 从整页末尾按**完整行**回退（不截断半行），只保留行前缀；每退一行都用同一公式重算 token，直到不超过剩余预算。收录后重新计算 `lines`、`endLine` 与 `tokens`，`startLine` 仍是窗口起始行。
+- 裁剪下限为 `MIN_CONTEXT_LINES = 8` 行：裁到 8 行仍放不下，就跳过该文件（`skippedFiles += 1`）并继续尝试下一个更小的候选，而不是中止整次采集。
+- 发生裁剪、因预算跳过文件、或读取窗口未到文件末尾（`eof=false`）时，`truncated=true`。
+- `files` 非空时不会返回 `skipped='budget-exhausted'`；只有 `files` 为空、且确有候选因“裁到 8 行仍放不下”被跳过时，才返回 `skipped='budget-exhausted'`（同时 `truncated=true`、`skippedFiles>=1`）。这表示“预算内没有任何文件可用”，而不是“预算没用完”。
+- 达到 `maxFiles` 或剩余预算为 0 时停止读取后续候选；这些**未读取**的候选不计入 `skippedFiles`。`enabled` 仍由 `files.length > 0` 决定。
 
 **只读声明**：这条链路只调用 `fs.resolve` / `fs.contains` 与 `workspaceFiles.read/search/list`，不调用任何写方法；不写入、不修改、不删除工作区里的任何文件。相关宿主 API 事实见 [docs/dev/context-facts.md](dev/context-facts.md)，接口契约见 [docs/dev/awareness-contract.md](dev/awareness-contract.md)。
 
@@ -65,6 +76,7 @@
 - **失败非致命**：感知是增强项，不是改写的前置条件。解析不到会话、没有工作区、搜索/读取失败、预算不足都折成 `skipped` / `error` 审计字段继续改写，避免“看不了文件就连改写也不给用”。
 - **审计清单放在结果下方**：读取了什么文件、多少行、多少 token、跳过了多少，和改写结果同屏展示；用户可以在写回前核对，而不是只信任一个开关。
 - **token 预算用固定公式**：`ceil(字符数 / 3.5)` 不依赖具体模型 tokenizer，换来可预测、可测试的上限；代价是估算偏保守/偏松都可能有，但不会让请求无限膨胀。
+- **整页超预算时裁剪而不是丢弃**：真实代码文件的前 80 行常有 800–900 tokens，整页丢弃会让默认预算几乎永远读不到文件。改为按完整行前缀裁到剩余预算、最小 8 行，既守住 token 上限，又保留能放下的上下文；裁不下才跳过并继续下一个候选。
 - **命令描述以注册表为准**：注册表能反映当前 profile 实际加载的命令；取不到时才回退通用文案，并明确标 `source='fallback'`，避免把本地猜测当成官方描述。兜底表只注入 system 语义，面板不展示，保持“描述来源可见”。
 
 ### 审计清单
@@ -139,7 +151,7 @@
 - 外观跟随是"读原生快照 + 监听"的被动跟随：插件只消费 `theme/change` 与 `body` 上的原生变量，不自己解析 `system` 偏好、也不写主题令牌，所以不会和 DSH 外观设置打架（详见开发文档 §5.6.2、§5.6.3）。
 - 设置页不能代替 DSH 设置弹窗的开关：插件拿不到设置弹窗 store，`settings.launcher` 为 single 槽已被官方占用，`ctx.layout.selectPanel` 只认已注册的 main panel——因此齿轮打开的是"面板内设置页"，同时把同一组件注册进设置栏（详见开发文档 §5.7）。
 - 通道 A/B 仅保留设计与骨架，本环境未验证。
-- 工作区感知只覆盖当前会话工作区内的文本文件：按草稿里的路径与关键词匹配（最多 6 条提示），越界、二进制、超大或位于排除目录（`node_modules`、`dist` 等）的文件会被跳过并计入 `skippedFiles`；感知读取失败只降级为「无上下文」，不会中断改写。
+- 工作区感知只覆盖当前会话工作区内的文本文件：按草稿里的路径与关键词匹配（最多 6 条提示），越界、二进制、超大或位于排除目录（`node_modules`、`dist` 等）的文件会被跳过并计入 `skippedFiles`；感知读取失败只降级为「无上下文」，不会中断改写。整页超出总预算时按完整行前缀裁剪（至少 8 行）；裁到 8 行仍放不下的文件会被跳过，由后续更小的候选补位。
 - 感知关闭时 Host 响应里不出现 `context` / `symbols` 字段（客户端以 `context === undefined` 判定未启用）；开启但没匹配到文件时返回 `context.enabled=false` 的审计对象。这两条是契约规定行为，不是缺陷。
 - 命令描述以命令注册表为准；取不到时 `command.source='fallback'`、描述为通用文案，本地兜底表只用于 system 语义注入。
 - 感知能力的实现依据是宿主只读 API 调研（[docs/dev/context-facts.md](dev/context-facts.md)）与接口契约（[docs/dev/awareness-contract.md](dev/awareness-contract.md)）；这两份文档是设计事实来源，改动实现时需同步核对。

@@ -82,7 +82,7 @@ Gear at the panel's bottom-left, or DSH Settings -> Prompt enhance:
 
 - **Appearance**: font size (follow UI / compact / standard), language (CN / EN, plus "follow DSH language").
 - **Details**: enhancement mode (auto / model only / rules only), request timeout (10 / 20 / 30 s), show debug information, reset to defaults.
-- **Workspace context** (off by default): only after enabling it does the host read files from the current session workspace. Three parameters appear only while it is on: max files **3 / 5 / 8** (default **5**), lines per file **40 / 80 / 160** (default **80**), total token budget **400 / 800 / 1200** (default **800**). The host also enforces hard caps (8 files, 160 lines, 1200 tokens) and clamps anything above them. This capability is **read-only**: it never writes to or modifies the workspace.
+- **Workspace context** (off by default): only after enabling it does the host read files from the current session workspace. Three parameters appear only while it is on: max files **3 / 5 / 8** (default **5**), lines per file **40 / 80 / 160** (default **80**), total token budget **400 / 800 / 1200** (default **800**). The host also enforces hard caps (8 files, 160 lines, 1200 tokens) and clamps anything above them. This capability is **read-only**: it never writes to or modifies the workspace. If a whole page exceeds the token budget, it is trimmed to a whole-line prefix that fits (at least 8 lines); only if it still does not fit is the file skipped and the next candidate tried, and the result is marked `truncated`.
 
 Settings live in `localStorage` under `prompt-enhance:settings`; the model choice lives under `prompt-enhance:model`.
 
@@ -99,7 +99,7 @@ Client (client.js)                      Host (index.js)
 - The **client half** only uses the slot service and `InputActions` (`insertText` / `setDraft`); it cannot reach a model directly.
 - The **host half** exposes a same-origin route with `ctx.webServer.register` (primary `/api/prompt-enhance/enhance`, backup `/x-prompt-enhance/enhance` that bypasses the gateway prefix routes) and calls `ctx.llm.stream` inside it.
 - The client probes channels in order: Remote -> `host.call` -> same-origin HTTP -> local rules; the first failure falls back and labels the result.
-- With workspace awareness enabled, before calling the model the host half collects context **read-only** through `workspaceFiles` / `fs` (workspace double fencing, a separate 2.5 s timeout, three budgets). Any read failure becomes an audit field only; it never changes the rewrite result or the HTTP status.
+- With workspace awareness enabled, before calling the model the host half collects context **read-only** through `workspaceFiles` / `fs` (workspace double fencing, a separate 2.5 s timeout, three budgets); if a page exceeds the budget it is trimmed to a whole-line prefix (minimum 8 lines), and only when it still does not fit is the file skipped for the next candidate. Any read failure becomes an audit field only; it never changes the rewrite result or the HTTP status.
 - When awareness is off, the host response contains **no** `context` field at all (rather than `context.enabled=false`); the client treats `context === undefined` as "awareness not enabled". With the switch on but no matching files, it returns an audit object with `context.enabled=false`.
 
 Design notes, per-round field notes, and code excerpts live in the [development document](docs/prompt-enhance-plugin-dev.md); installation details and limits in [docs/DETAIL.md](docs/DETAIL.md).

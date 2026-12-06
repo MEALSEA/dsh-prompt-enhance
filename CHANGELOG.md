@@ -13,6 +13,10 @@
 - 悬浮位置提示：增强结果中来自工作区文件的函数/类/变量名整词匹配并加下划线，悬浮显示 `≈ 文件:行（附近 ±3 行）`；提示只影响渲染，写回与撤销仍使用纯文本。
 - 设置新增工作区上下文参数：`awareness` 默认 `off`；`contextTokens` 默认 800（400 / 800 / 1200）；`contextLines` 默认 80（40 / 80 / 160）；`contextFiles` 默认 5（3 / 5 / 8）。旧设置读取时自动补齐默认值，`localStorage` 键不变。
 
+### 修复
+
+- 修复：默认 800 token 预算下，体积正常的真实代码文件会被**整页丢弃**（如 `client.js` 前 80 行约 894 tokens，直接导致 `files=[]`、`skipped='budget-exhausted'`，模型收不到任何上下文）。现在每个候选只读取一次，整页超预算时按**完整行前缀**裁剪到剩余预算内（`MIN_CONTEXT_LINES=8`，至少保留 8 行，并重算 `lines` / `endLine` / `tokens`）；裁到 8 行仍放不下才跳过该文件并继续下一个候选。发生裁剪或因预算跳过文件时置 `truncated=true`；仅当没有任何文件被收录、且确有候选因预算被跳过时，才返回 `skipped='budget-exhausted'`。只读边界与请求字段均未变。
+
 ### 变更
 
 - 仓库更名为 `MEALSEA/dsh-prompt-enhance`（贴合 DSH 插件生态的 `dsh-` 前缀惯例；GitHub 旧链接 301 重定向）。npm 包名不变，仍为 `@mealsea/dsh-prompt-enhance`。
@@ -29,7 +33,7 @@
 
 ### 测试
 
-- `node test/host.mjs`：140 项断言。
+- `node test/host.mjs`：281 项断言。
 - `node test/smoke.mjs`：271 项断言。
 
 ## [1.0.1] - 2026-12-05

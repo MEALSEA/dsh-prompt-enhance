@@ -25,6 +25,8 @@ const textStream = (text) => async function* () {
 
 const allWfCalls = []
 const allFsCalls = []
+// 所有响应里的 context，供全局“totalTokens 从不超预算”不变量断言使用。
+const contextObservations = []
 
 function makeCtx(options = {}) {
   const routes = []
@@ -139,6 +141,8 @@ async function call(route, init = {}) {
   await done
   let json = null
   try { json = res.body ? JSON.parse(res.body) : null } catch { json = null }
+  // 记录所有返回的 context，用于全局预算不变量审计。
+  if (json && json.context && typeof json.context === 'object') contextObservations.push(json.context)
   return { status: res.status, headers: res.headers, json, raw: res.body }
 }
 
@@ -384,7 +388,9 @@ function fakeFs(config = {}) {
 }
 
 function fakeWf(config = {}) {
+  const reads = []
   return {
+    reads,
     // 只读白名单：实现若调用任何写方法会立刻抛错，末尾还有零调用断言
     async write() { throw new Error('workspaceFiles.write must not be called') },
     async writeFile() { throw new Error('workspaceFiles.writeFile must not be called') },
@@ -396,6 +402,7 @@ function fakeWf(config = {}) {
       return { matches, total: matches.length }
     },
     async read(scope, path, options) {
+      reads.push(path)
       const code = (config.readThrowsFor && config.readThrowsFor[path]) || config.readThrows
       if (code) throw Object.assign(new Error('not readable'), { code })
       const page = (config.pages && config.pages[path]) || config.page
@@ -652,6 +659,188 @@ function fakeWf(config = {}) {
   assert(c.skipped === 'budget-exhausted' && c.truncated === true, '预算耗尽 → budget-exhausted + truncated')
 }
 
+// 预算裁剪：整页超预算时按行前缀裁剪，而不是整页丢弃
+{
+  const bigText = Array.from({ length: 80 }, () => 'x'.repeat(50)).join('\n')
+  assert(T.estimateTokens(bigText) > 800, '裁剪用例的整页 token 确实超过默认预算')
+  const wf = fakeWf({ matches: ['src/big.js'], page: { text: bigText, lines: 80 } })
+  const made = routeOf({
+    sessions: { get: () => ({ header: { cwd: AW_ROOT } }) },
+    workspaceFiles: wf,
+    fs: fakeFs(),
+  })
+  const res = await call(made.routes[0], json({ text: '看看 src/big.js', sessionId: 's1', awareness: { enabled: true, maxTokens: 800 } }))
+  const c = res.json.context
+  const f = c.files[0] || {}
+  assert(res.status === 200 && c.enabled === true && c.files.length === 1, '整页超预算时裁剪后仍返回文件')
+  assert(c.totalTokens === f.tokens && c.totalTokens <= 800, '裁剪后 totalTokens 不超过设上限')
+  assert(c.truncated === true && f.lines >= 8 && f.lines < 80, '裁剪置 truncated 且至少保留 8 行')
+  assert(f.lines === f.endLine - f.startLine + 1 && f.startLine === 1, '裁剪后 lines/endLine 与窗口一致')
+  const userText = made.calls[0].messages[0].content[0].text
+  const tag = '<file path="src/big.js" lines="1-' + f.endLine + '">\n'
+  const at = userText.indexOf(tag)
+  const stop = at === -1 ? -1 : userText.indexOf('\n</file>', at)
+  let blockText = ''
+  if (at !== -1 && stop !== -1) blockText = userText.slice(at + tag.length, stop)
+  assert(blockText === bigText.slice(0, blockText.length), '上下文块是原文的整行前缀')
+  assert(blockText.split('\n').length === f.lines && T.estimateTokens(blockText) === f.tokens, '块内行数与 token 同审计字段一致')
+  assert(c.skipped === undefined && c.skippedFiles === 0 && c.error === undefined, '裁剪成功不算跳过/错误')
+  assert(wf.reads.length === 1, '裁剪只读一次文件')
+}
+{
+  // 三个 30 行 × 80 字符的候选：预算只够裁一个，其余跳过且总量不越界
+  const pages = {}
+  for (const name of ['a.js', 'b.js', 'c.js']) {
+    const line = ('// ' + name + ' ').padEnd(80, 'y')
+    pages[name] = { text: Array.from({ length: 30 }, () => line).join('\n'), lines: 30 }
+  }
+  const wf = fakeWf({ matches: ['a.js', 'b.js', 'c.js'], pages })
+  const made = routeOf({
+    sessions: { get: () => ({ header: { cwd: AW_ROOT } }) },
+    workspaceFiles: wf,
+    fs: fakeFs(),
+  })
+  const res = await call(made.routes[0], json({ text: '看看 a.js、b.js 和 c.js', sessionId: 's1', awareness: { enabled: true, maxTokens: 500 } }))
+  const c = res.json.context
+  assert(c.files.length === 1 && c.files[0].path === 'a.js', '预算只够一个文件时仍裁剪收录第一个候选')
+  assert(c.totalTokens <= 500, '多候选裁剪后 totalTokens 不超过设上限')
+  assert(c.skippedFiles >= 1 && c.skipped === undefined && c.error === undefined && c.truncated === true, '放不下的候选只计入 skippedFiles，files 非空不置 budget-exhausted')
+  assert(wf.reads.length >= 2 && new Set(wf.reads).size === wf.reads.length, '每个候选最多读取一次')
+}
+{
+  // 裁到 MIN_CONTEXT_LINES=8 行仍放不下：跳过该文件，继续下一个更小的候选
+  const bigText = Array.from({ length: 8 }, () => 'z'.repeat(100)).join('\n')
+  const smallText = Array.from({ length: 5 }, (_, i) => 's' + i + ' = 1').join('\n')
+  const wf = fakeWf({
+    matches: ['big.js', 'small.js'],
+    pages: {
+      'big.js': { text: bigText, lines: 8 },
+      'small.js': { text: smallText, lines: 5 },
+    },
+  })
+  const made = routeOf({
+    sessions: { get: () => ({ header: { cwd: AW_ROOT } }) },
+    workspaceFiles: wf,
+    fs: fakeFs(),
+  })
+  const res = await call(made.routes[0], json({ text: '看看 big.js 和 small.js', sessionId: 's1', awareness: { enabled: true, maxTokens: 100 } }))
+  const c = res.json.context
+  assert(c.files.length === 1 && c.files[0].path === 'small.js', '裁到 8 行仍放不下时跳过并继续下一个候选')
+  assert(c.skippedFiles === 1 && c.skipped === undefined && c.truncated === true, '跳过的候选计入 skippedFiles，不误置 budget-exhausted')
+  assert(c.totalTokens <= 100, '跳过后续文件的 totalTokens 仍不超上限')
+  assert(wf.reads.join(',') === 'big.js,small.js', '每个候选只读一次且顺序按路径分排序')
+}
+{
+  // 候选因裁剪下限被全员跳过且 files 为空：才标 budget-exhausted
+  const bigText = Array.from({ length: 8 }, () => 'q'.repeat(100)).join('\n')
+  const made = routeOf({
+    sessions: { get: () => ({ header: { cwd: AW_ROOT } }) },
+    workspaceFiles: fakeWf({ matches: ['big.js'], page: { text: bigText, lines: 8 } }),
+    fs: fakeFs(),
+  })
+  const res = await call(made.routes[0], json({ text: '看看 big.js', sessionId: 's1', awareness: { enabled: true, maxTokens: 100 } }))
+  const c = res.json.context
+  assert(c.enabled === false && c.files.length === 0 && c.totalTokens === 0, '裁剪下限都放不下且 files 为空 → enabled=false')
+  assert(c.skipped === 'budget-exhausted' && c.skippedFiles === 1 && c.truncated === true, 'files 为空且候选因预算被跳过 → budget-exhausted')
+  assert(c.error === undefined, '预算跳过不是采集错误')
+}
+
+// 验收原文：80 行 × 80 字符页面在 maxTokens=800 下必须裁剪收录且不越界
+{
+  const page80 = Array.from({ length: 80 }, () => 'a'.repeat(80)).join('\n')
+  assert(T.estimateTokens(page80) > 800, '80×80 页面整页 token 超过 800')
+  const wf = fakeWf({ matches: ['src/page.js'], page: { text: page80, lines: 80 } })
+  const made = routeOf({
+    sessions: { get: () => ({ header: { cwd: AW_ROOT } }) },
+    workspaceFiles: wf,
+    fs: fakeFs(),
+  })
+  const res = await call(made.routes[0], json({ text: '看看 src/page.js', sessionId: 's1', awareness: { enabled: true, maxTokens: 800 } }))
+  const c = res.json.context
+  const f = c.files[0] || {}
+  assert(res.status === 200 && c.files.length === 1 && c.totalTokens <= 800, '80×80 页面裁剪后返回至少一个文件且不越界')
+  assert(f.lines >= 8 && f.lines < 80 && f.endLine === f.lines && f.startLine === 1, '80×80 页面裁剪为整行前缀窗口')
+  assert(c.truncated === true && c.skipped === undefined && c.error === undefined, '80×80 页面裁剪只置 truncated')
+  assert(wf.reads.length === 1, '80×80 页面只读一次')
+}
+
+// 对抗性边界 A：整页 token 恰好等于 maxTokens，不应裁剪也不应截断
+{
+  const exact = 'e'.repeat(348) // ceil(348 / 3.5) === 100
+  assert(T.estimateTokens(exact) === 100, '边界用例文本恰好 100 token')
+  const wf = fakeWf({ matches: ['exact.js'], page: { text: exact, lines: 1 } })
+  const made = routeOf({
+    sessions: { get: () => ({ header: { cwd: AW_ROOT } }) },
+    workspaceFiles: wf,
+    fs: fakeFs(),
+  })
+  const res = await call(made.routes[0], json({ text: '看看 exact.js', sessionId: 's1', awareness: { enabled: true, maxTokens: 100 } }))
+  const c = res.json.context
+  assert(c.files.length === 1 && c.files[0].tokens === 100 && c.totalTokens === 100, '恰好等于上限时完整保留（不多不少）')
+  assert(c.totalTokens <= c.budget.maxTokens && c.budget.maxTokens === 100, '恰好等于上限时 totalTokens 不越界')
+  assert(c.truncated === false && c.skipped === undefined && c.skippedFiles === 0, '恰好等于上限不算裁剪/跳过')
+  assert(wf.reads.length === 1, '恰好等于上限只读一次')
+}
+
+// 对抗性边界 B：单行 token 就超过预算，裁到 8 行下限仍放不下 → 跳过且 budget-exhausted
+{
+  const oneLongLine = 'L'.repeat(700) // 200 token，远大于 100 的预算
+  assert(T.estimateTokens(oneLongLine) > 100, '单行长文本 token 超过预算')
+  const wf = fakeWf({ matches: ['long.js'], page: { text: oneLongLine, lines: 1 } })
+  const made = routeOf({
+    sessions: { get: () => ({ header: { cwd: AW_ROOT } }) },
+    workspaceFiles: wf,
+    fs: fakeFs(),
+  })
+  const res = await call(made.routes[0], json({ text: '看看 long.js', sessionId: 's1', awareness: { enabled: true, maxTokens: 100 } }))
+  const c = res.json.context
+  assert(res.status === 200 && c.files.length === 0 && c.totalTokens === 0 && c.enabled === false, '单行超预算且不足 8 行 → 不收录')
+  assert(c.skipped === 'budget-exhausted' && c.skippedFiles === 1 && c.truncated === true, '单行超预算被跳过 → budget-exhausted')
+  assert(c.error === undefined && wf.reads.length === 1, '单行超预算是预算跳过而非错误')
+}
+
+// 对抗性边界 C：MIN_CONTEXT_LINES=8 恰好放下（9 行会超），且预算耗尽后停止读取后续候选
+{
+  const line = 'w'.repeat(80)
+  const text = Array.from({ length: 80 }, () => line).join('\n')
+  const wf = fakeWf({ matches: ['min.js'], page: { text, lines: 80 } })
+  const made = routeOf({
+    sessions: { get: () => ({ header: { cwd: AW_ROOT } }) },
+    workspaceFiles: wf,
+    fs: fakeFs(),
+  })
+  const res = await call(made.routes[0], json({ text: '看看 min.js', sessionId: 's1', awareness: { enabled: true, maxTokens: 200 } }))
+  const c = res.json.context
+  const f = c.files[0] || {}
+  assert(c.files.length === 1 && f.lines === 8 && f.endLine === 8 && f.startLine === 1, '裁剪恰好停在 MIN_CONTEXT_LINES=8 行')
+  assert(f.tokens === T.estimateTokens(text.split('\n').slice(0, 8).join('\n')) && c.totalTokens === f.tokens && c.totalTokens <= 200, '8 行边界 token 重算且不越界')
+  assert(c.truncated === true && c.skipped === undefined && c.skippedFiles === 0 && c.error === undefined, '8 行裁剪只置 truncated')
+  assert(wf.reads.length === 1, '8 行边界只读一次')
+}
+{
+  // 首个候选恰好吃满预算，后续候选必须停止读取（不再 read，也不计入 skippedFiles）
+  const exact = 'p'.repeat(348) // 100 token
+  const wf = fakeWf({
+    matches: ['a.js', 'b.js', 'c.js'],
+    pages: {
+      'a.js': { text: exact, lines: 1 },
+      'b.js': { text: 'const b = 1\n', lines: 1 },
+      'c.js': { text: 'const c = 1\n', lines: 1 },
+    },
+  })
+  const made = routeOf({
+    sessions: { get: () => ({ header: { cwd: AW_ROOT } }) },
+    workspaceFiles: wf,
+    fs: fakeFs(),
+  })
+  const res = await call(made.routes[0], json({ text: '看看 a.js、b.js 和 c.js', sessionId: 's1', awareness: { enabled: true, maxTokens: 100 } }))
+  const c = res.json.context
+  assert(c.files.length === 1 && c.files[0].path === 'a.js' && c.totalTokens === 100, '预算吃满后保留首个候选')
+  assert(c.totalTokens <= c.budget.maxTokens && c.truncated === true, '预算吃满置 truncated 且 totalTokens 不越界')
+  assert(wf.reads.join(',') === 'a.js', '预算耗尽后停止读取后续候选')
+  assert(c.skippedFiles === 0 && c.skipped === undefined && c.error === undefined, '未读取的候选不计入 skippedFiles，files 非空不标 budget-exhausted')
+}
+
 // maxLinesPerFile 触顶：读到非 EOF 行窗口即置 truncated
 {
   const made = routeOf({
@@ -737,5 +926,18 @@ function fakeWf(config = {}) {
 // 全局只读审计：整个测试文件跑下来，workspaceFiles 从未调用写方法，fs 只做路径解析
 assert(allWfCalls.length > 0 && allWfCalls.every((m) => ['read', 'search', 'list'].includes(m)), 'workspaceFiles 全程零写方法调用')
 assert(allFsCalls.every((m) => m === 'resolve' || m === 'contains'), 'fs 全程只调用 resolve/contains')
+
+// 全局预算不变量：任何一次返回的 context 都不得越过 maxTokens，且 totalTokens 等于 files 求和
+assert(contextObservations.length >= 20, '全局预算审计覆盖到足够多的上下文响应')
+for (const c of contextObservations) {
+  if (!c || !c.budget) continue
+  assert(c.totalTokens <= c.budget.maxTokens, `totalTokens 从不超预算（${c.totalTokens} <= ${c.budget.maxTokens}）`)
+  assert(c.totalTokens === c.files.reduce((sum, f) => sum + f.tokens, 0), 'totalTokens 始终等于 files token 求和')
+  assert(c.files.every((f) => f.tokens <= c.budget.maxTokens), '单个文件 token 也不超总预算')
+  if (c.files.length > 0) assert(c.skipped !== 'budget-exhausted', 'files 非空时不得出现 budget-exhausted')
+  if (c.skipped === 'budget-exhausted') {
+    assert(c.files.length === 0 && c.truncated === true && c.skippedFiles >= 1, 'budget-exhausted 仅当 files 为空且确有预算跳过')
+  }
+}
 
 console.log(`\n✅ host 通过：${passed} 项断言`)

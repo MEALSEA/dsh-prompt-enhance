@@ -34,6 +34,8 @@ const CONTEXT_LIMITS = Object.freeze({ maxFiles: 8, maxLinesPerFile: 160, maxTok
 const CONTEXT_MAX_HINTS = 6
 const CONTEXT_MAX_READ_CANDIDATES = 16
 const CONTEXT_MAX_SYMBOLS = 100
+/** 单文件裁剪下限：裁到这么多行仍放不进剩余预算，就跳过该文件换下一个候选。 */
+const MIN_CONTEXT_LINES = 8
 const CONTEXT_TIMEOUT_MS = 2500
 const CONTEXT_ERROR_MAX = 200
 const CONTEXT_EXTENSIONS = new Set([
@@ -363,6 +365,32 @@ function clean(raw) {
 /** 唯一 token 估算公式；参数会被 String() 化。 */
 function estimateTokens(text) {
   return Math.ceil(String(text == null ? '' : text).length / 3.5)
+}
+
+/**
+ * 把整页文本按行前缀裁进剩余 token 预算（行内容不截断，避免切断半行代码）。
+ * 返回 null 表示裁到 MIN_CONTEXT_LINES 行仍放不下；调用方应跳过该文件并继续下一个候选。
+ * @param {string} text 服务返回的整页文本
+ * @param {number} pageLines 服务声明的行数
+ * @param {number} startLine 窗口起始行（文件内绝对行号）
+ * @param {number} remainingTokens 当前剩余预算
+ * @returns {{ text: string, lines: number, tokens: number, endLine: number } | null}
+ */
+function trimContextText(text, pageLines, startLine, remainingTokens) {
+  const source = String(text == null ? '' : text)
+  const endsWithNewline = source.endsWith('\n')
+  const parts = source.split('\n')
+  if (endsWithNewline) parts.pop()
+  const declared = Number.isFinite(pageLines) ? Math.max(0, Math.floor(pageLines)) : parts.length
+  const available = Math.min(parts.length, declared)
+  for (let lines = available; lines >= MIN_CONTEXT_LINES; lines -= 1) {
+    const candidate = parts.slice(0, lines).join('\n') + (endsWithNewline ? '\n' : '')
+    const tokens = estimateTokens(candidate)
+    if (tokens <= remainingTokens) {
+      return { text: candidate, lines, tokens, endLine: startLine + lines - 1 }
+    }
+  }
+  return null
 }
 
 function clampInt(value, fallback, min, max) {
@@ -739,10 +767,18 @@ async function collectContext(ctx, scope, prompt, budget, signal) {
     }).sort((a, b) => b.pathScore - a.pathScore || compareText(a.path, b.path))
       .slice(0, Math.min(CONTEXT_MAX_READ_CANDIDATES, budget.maxFiles * 2))
 
-    const read = []
+    // 读取与预算合并成一遍：整页超预算时按行前缀裁剪，裁不动才跳过并继续下一个候选。
+    const files = []
+    const texts = new Map()
+    let totalTokens = 0
+    let budgetSkipped = false
     let readDetail = ''
     for (const candidate of ranked) {
       if (signal && signal.aborted) { aborted = true; break }
+      // 文件数已满：保留原有 maxFiles 行为，停止读取后续候选。
+      if (files.length >= budget.maxFiles) { truncated = true; break }
+      const remaining = budget.maxTokens - totalTokens
+      if (remaining <= 0) { truncated = true; break }
 
       // 预围栏：workspaceFiles.read 服务层不围栏，这里必须先自己挡一次。
       let target
@@ -786,47 +822,44 @@ async function collectContext(ctx, scope, prompt, budget, signal) {
       if (!Number.isFinite(page.lines) || page.lines < 0) { skippedFiles += 1; readFailures += 1; continue }
       if (page.text.indexOf('\u0000') !== -1) { skippedFiles += 1; continue }
 
-      const tokens = estimateTokens(page.text)
+      const startLine = Number.isFinite(page.offset) ? page.offset : 1
+      let itemText = page.text
+      let itemTokens = estimateTokens(itemText)
+      let itemLines = page.lines
+      if (itemTokens > remaining) {
+        const trimmed = trimContextText(itemText, itemLines, startLine, remaining)
+        if (!trimmed) {
+          // 裁到 MIN_CONTEXT_LINES 行仍放不下：跳过该文件，继续尝试更小的候选。
+          skippedFiles += 1
+          budgetSkipped = true
+          truncated = true
+          continue
+        }
+        itemText = trimmed.text
+        itemTokens = trimmed.tokens
+        itemLines = trimmed.lines
+        truncated = true
+      }
+
       const haystack = page.text.toLowerCase()
       let hits = 0
       for (const hint of hints) hits += Math.min(20, countOccurrences(haystack, hint.lower))
       const contentScore = Math.min(40, hits * 2)
-      const startLine = Number.isFinite(page.offset) ? page.offset : 1
-      const lines = page.lines
-      read.push({
-        file: {
-          path: candidate.path,
-          absolutePath: page.absolutePath,
-          startLine,
-          endLine: startLine + lines - 1,
-          lines,
-          tokens,
-          score: candidate.pathScore + contentScore,
-        },
-        text: page.text,
-        tokens,
-        eof: page.eof !== false,
+      files.push({
+        path: candidate.path,
+        absolutePath: page.absolutePath,
+        startLine,
+        endLine: startLine + itemLines - 1,
+        lines: itemLines,
+        tokens: itemTokens,
+        score: candidate.pathScore + contentScore,
       })
+      texts.set(candidate.path, itemText)
+      totalTokens += itemTokens
+      if (page.eof === false) truncated = true
     }
 
-    read.sort((a, b) => b.file.score - a.file.score || compareText(a.file.path, b.file.path))
-
-    const files = []
-    const texts = new Map()
-    let totalTokens = 0
-    let budgetExhausted = false
-    for (const item of read) {
-      if (files.length >= budget.maxFiles) { truncated = true; break }
-      if (totalTokens + item.tokens > budget.maxTokens) {
-        truncated = true
-        if (files.length === 0) budgetExhausted = true
-        break
-      }
-      if (!item.eof) truncated = true
-      files.push(item.file)
-      texts.set(item.file.path, item.text)
-      totalTokens += item.tokens
-    }
+    files.sort((a, b) => b.score - a.score || compareText(a.path, b.path))
     if (listingTruncated && files.length > 0) truncated = true
 
     const totalLines = files.reduce((sum, file) => sum + file.lines, 0)
@@ -856,7 +889,7 @@ async function collectContext(ctx, scope, prompt, budget, signal) {
       } else if (searchFailures > 0) {
         context.skipped = 'search-failed'
         context.error = { code: 'awareness_failed', message: (searchDetail || 'workspace search failed').slice(0, CONTEXT_ERROR_MAX) }
-      } else if (budgetExhausted) {
+      } else if (budgetSkipped) {
         context.skipped = 'budget-exhausted'
       }
     } else if (searchFailures + readFailures > 0 || aborted) {
