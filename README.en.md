@@ -59,7 +59,7 @@ The plugin settings page, opened from the gear in the panel footer and also moun
 
 ## Requirements
 
-- DeepSeek Harness (desktop or web) with the plugin system available; the host half needs the `webServer` service.
+- DeepSeek Harness >= 0.2.3 (desktop or web) with the plugin system available; the host half needs the `webServer` and `connection` services.
 - Node.js 18+ to run the tests (ESM and built-in test scripts, no third-party packages).
 
 ## Install
@@ -101,7 +101,7 @@ Client (client.js)                      Host (index.js)
 ```
 
 - The **client half** only uses the slot service and `InputActions` (`insertText` / `setDraft`); it cannot reach a model directly.
-- The **host half** exposes a same-origin route with `ctx.webServer.register` (primary `/api/prompt-enhance/enhance`, backup `/x-prompt-enhance/enhance` that bypasses the gateway prefix routes) and calls `ctx.llm.stream` inside it.
+- The **host half** exposes a same-origin route with `ctx.webServer.register` (primary `/api/prompt-enhance/enhance`, backup `/x-prompt-enhance/enhance` that bypasses the gateway prefix routes). Every request first passes `connection.requestRejection` (host/origin fence plus browser login state; rejected with 401/403) and only then calls `ctx.llm.stream`.
 - The client probes channels in order: Remote -> `host.call` -> same-origin HTTP -> local rules; the first failure falls back and labels the result.
 - With workspace awareness enabled, before calling the model the host half collects context **read-only** through `workspaceFiles` / `fs` (workspace double fencing, a separate 2.5 s timeout, three budgets); if a page exceeds the budget it is trimmed to a whole-line prefix (minimum 8 lines), and only when it still does not fit is the file skipped for the next candidate. Any read failure becomes an audit field only; it never changes the rewrite result or the HTTP status.
 - When awareness is off, the host response contains **no** `context` field at all (rather than `context.enabled=false`); the client treats `context === undefined` as "awareness not enabled". With the switch on but no matching files, it returns an audit object with `context.enabled=false`.
@@ -145,6 +145,7 @@ Current assertion counts: `host` 140, `smoke` 271. The tests never touch a real 
 
 - The plugin collects and reports nothing; there is no telemetry.
 - Rewrite requests go only to the DSH host's same-origin route, and DSH performs them with the model you configured. Draft text never leaves the existing DSH path.
+- Both routes run `connection.requestRejection` first: cross-origin pages and unauthenticated calls are rejected (401/403), and the host fence stops DNS rebinding and cross-site calls. Requires DSH >= 0.2.3 (`engines.dsh`).
 - **What is sent to the model**: the draft body; when workspace awareness is on and files match, the **matching file snippets and their relative paths** (for example lines 12–91 of `src/app.js`), plus the command name (such as `goal`) and its description. Never the whole workspace, and never unmatched files.
 - **Workspace awareness is off by default**: while off it reads no files and makes zero filesystem calls. When on, access is read-only (`fs.resolve` / `fs.contains` + `workspaceFiles.read/search`); it never writes, modifies, or deletes anything in the workspace.
 - Settings and the model choice stay in local `localStorage`.

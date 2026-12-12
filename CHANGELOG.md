@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-12-12
+
+### 修复
+
+- HTTP 路由接入宿主准入：改写与模型清单两条本地 HTTP 路由现在先问 composition 的 `connection` 服务（`requestRejection`），由 DSH 的 Host/Origin 围栏与浏览器登录态统一裁决，替换原先只比较 `Origin` 的本地检查；拿不到该服务的旧宿主仍回退到本地 Origin 检查。拒绝时分别返回 `401 unauthorized` / `403 forbidden`。
+- `engines.dsh` 限定为 `>=0.2.3`：声明插件依赖的 DSH 能力基线（`connection.requestRejection`）。
+
+### 文档
+
+- README / DETAIL 补充「路由经宿主准入」的说明；这也是市场条目移除「HTTP 路由无权限校验」提示所需的改动。
+
+
 ## [1.1.0] - 2026-12-06
 
 ### 新增

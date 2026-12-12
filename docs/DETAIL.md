@@ -21,7 +21,7 @@
 | A. Remote 命名空间 | 检测到 `ctx.remote['@local/prompt-enhance']` | 需要把 Remote 装配进 app（重构建） |
 | B. 动态 Cordis `host.call` | 检测到全局 `host.call` | 需要另装动态插件提供该 method |
 
-默认走模型：本插件的 Host 半注册同源路由（主 `/api/prompt-enhance/enhance`；若被 api-gateway 的 `/api` 前缀路由接管，自动改用备用 `/x-prompt-enhance/enhance`），读取界面当前默认模型（`agentDefaultModel`）改写草稿。模型不可用（未选模型 / 网络错误 / 超时 / 未重启）时自动降级为规则结果，并在面板底部标明原因，可点「重试模型」。
+默认走模型：本插件的 Host 半注册同源路由（主 `/api/prompt-enhance/enhance`；若被 api-gateway 的 `/api` 前缀路由接管，自动改用备用 `/x-prompt-enhance/enhance`），读取界面当前默认模型（`agentDefaultModel`）改写草稿。两条路由都先过 `connection.requestRejection` 做宿主准入（未通过返回 401/403），再进入改写；需要 DSH ≥ 0.2.3。模型不可用（未选模型 / 网络错误 / 超时 / 未重启）时自动降级为规则结果，并在面板底部标明原因，可点「重试模型」。
 
 > **改动提示**：Client 半改完刷新页面即生效；`index.js`（Host 半）改完后在 Plugin Manager 里把 `include:prompt-enhance` **禁用再启用**即可重新装载（实测无需重启 DSH）。若 Host 半未装载，路由不存在，插件自动走规则并在 tooltip 给出原因。
 

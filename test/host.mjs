@@ -81,6 +81,7 @@ function makeCtx(options = {}) {
         }
         return llm
       }
+      if (name === 'connection' && options.connection !== undefined) return options.connection
       if (name === 'sessions') return options.sessions
       if (name === 'sessionPersistence') return options.sessionPersistence
       if (name === 'agents') return options.agents
@@ -295,6 +296,38 @@ const routeOf = (options) => {
   const { routes } = routeOf()
   const res = await call(routes[0], { ...json({ text: '你好' }), headers: { 'content-type': 'application/json', origin: 'http://127.0.0.1:7443' } })
   assert(res.status === 200, '同源 → 200')
+}
+
+// ---------------------------------------------------------------- 4b. 宿主准入（connection.requestRejection）
+{
+  const { routes } = routeOf({ connection: { requestRejection: () => 401 } })
+  const res = await call(routes[0], json({ text: '你好' }))
+  assert(res.status === 401 && res.json.code === 'unauthorized', 'connection 拒绝 → 401 unauthorized')
+}
+{
+  const { routes, calls } = routeOf({ connection: { requestRejection: () => 403 } })
+  const res = await call(routes[0], json({ text: '你好' }))
+  assert(res.status === 403 && res.json.code === 'forbidden' && calls.length === 0, 'connection 403 且不调用模型')
+}
+{
+  const { routes } = routeOf({ connection: { requestRejection: () => undefined } })
+  const res = await call(routes[0], { ...json({ text: '你好' }), headers: { 'content-type': 'application/json', origin: 'https://evil.example' } })
+  assert(res.status === 200, 'connection 是唯一准入权威（放行即不受 Origin 影响）')
+}
+{
+  const { routes } = routeOf({ connection: { requestRejection: () => { throw new Error('boom') } } })
+  const res = await call(routes[0], json({ text: '你好' }))
+  assert(res.status === 403 && res.json.code === 'forbidden', '准入检查异常 → 403')
+}
+{
+  const { routes } = routeOf({ connection: { requestRejection: () => 401 } })
+  const listed = await call(routes[2], { method: 'GET', headers: {} })
+  assert(listed.status === 401 && listed.json.code === 'unauthorized', '模型清单同样走准入')
+}
+{
+  const { routes } = routeOf({ connection: undefined })
+  const res = await call(routes[0], { ...json({ text: '你好' }), headers: { 'content-type': 'application/json', origin: 'https://evil.example' } })
+  assert(res.status === 403, '没有 connection 服务时回退本地 Origin 检查（旧宿主兼容）')
 }
 
 // ---------------------------------------------------------------- 5. 失败映射

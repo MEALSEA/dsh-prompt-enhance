@@ -188,6 +188,33 @@ function trusted(ctx, req) {
   return /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(origin)
 }
 
+/**
+ * 宿主准入：优先交给 composition 的 `connection` 服务（Host/Origin 围栏 + 浏览器登录态），
+ * 它同时挡掉 DNS rebinding 与跨站调用；拿不到该服务时才回退到本地的 Origin 检查。
+ * @returns {number | undefined} 401 / 403 表示拒绝，undefined 表示放行。
+ */
+function admission(ctx, req) {
+  const connection = ctx.get('connection')
+  if (connection && typeof connection.requestRejection === 'function') {
+    try {
+      const rejection = connection.requestRejection(req)
+      if (rejection !== undefined) return rejection
+      return undefined
+    } catch {
+      return 403
+    }
+  }
+  return trusted(ctx, req) ? undefined : 403
+}
+
+/** 把准入拒绝写回响应；两条路由共用。 */
+function reject(res, code) {
+  send(res, code, {
+    code: code === 401 ? 'unauthorized' : 'forbidden',
+    message: code === 401 ? 'unauthenticated caller' : 'untrusted origin'
+  })
+}
+
 function defaultSelection(ctx) {
   const holder = ctx.get('agentDefaultModel')
   const selection = holder && typeof holder.currentSelection === 'function' ? holder.currentSelection() : null
@@ -1006,8 +1033,9 @@ async function handleModels(ctx, req, res) {
     res.end()
     return
   }
-  if (!trusted(ctx, req)) {
-    send(res, 403, { code: 'forbidden', message: 'untrusted origin' })
+  const rejection = admission(ctx, req)
+  if (rejection !== undefined) {
+    reject(res, rejection)
     return
   }
   const fallback = defaultSelection(ctx)
@@ -1029,8 +1057,9 @@ async function handle(ctx, req, res) {
     res.end()
     return
   }
-  if (!trusted(ctx, req)) {
-    send(res, 403, { code: 'forbidden', message: 'untrusted origin' })
+  const rejection = admission(ctx, req)
+  if (rejection !== undefined) {
+    reject(res, rejection)
     return
   }
 

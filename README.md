@@ -59,7 +59,7 @@
 
 ## 环境要求
 
-- DeepSeek Harness（Desktop 或 Web），插件系统可用；Host 半依赖 `webServer` 服务。
+- DeepSeek Harness ≥ 0.2.3（Desktop 或 Web），插件系统可用；Host 半依赖 `webServer` 与 `connection` 服务。
 - 运行测试需要 Node.js 18+（使用 ESM 与内置测试脚本，不依赖第三方包）。
 
 ## 安装
@@ -104,7 +104,7 @@ Client（client.js）                      Host（index.js）
 ```
 
 - **Client 半**只依赖 slot 服务与 `InputActions`（`insertText` / `setDraft`），拿不到模型能力；
-- **Host 半**用 `ctx.webServer.register` 暴露同源路由（主 `/api/prompt-enhance/enhance`，备用 `/x-prompt-enhance/enhance` 以绕开网关前缀路由），在内部调 `ctx.llm.stream`；
+- **Host 半**用 `ctx.webServer.register` 暴露同源路由（主 `/api/prompt-enhance/enhance`，备用 `/x-prompt-enhance/enhance` 以绕开网关前缀路由）；请求先经 `connection.requestRejection` 做宿主准入（Host/Origin 围栏 + 浏览器登录态，未通过返回 401/403），再在内部调 `ctx.llm.stream`；
 - Client 端探测顺序：Remote → `host.call` → 同源 HTTP → 本地规则；任一失败自动降级并标注。
 - 打开工作区感知后，Host 半在调用模型前用 `workspaceFiles` / `fs` **只读**采集上下文（工作区双重围栏、独立 2.5 秒超时、三层预算）；整页超预算时按完整行前缀裁剪（最小 8 行），裁不下才跳过并继续下一个候选。任何读取失败只写入审计字段，不影响本次改写的结果与 HTTP 状态。
 - 感知关闭时，Host 响应里**不出现** `context` 字段（而不是 `context.enabled=false`）；客户端以 `context === undefined` 判定「未启用感知」。开启开关但没匹配到文件时，才返回 `context.enabled=false` 的审计对象。
@@ -148,6 +148,7 @@ node test/smoke.mjs     # Client 半：包元数据、槽位注册、渲染、�
 
 - 插件本身不收集、不上报任何数据，没有遥测。
 - 改写请求只发往 DSH Host 的同源路由，由 DSH 用你配置的模型服务完成；草稿内容不会离开 DSH 的既有链路。
+- 两条路由都先过 `connection.requestRejection`：跨源页面与未登录调用被拒（401/403），DNS rebinding 与跨站调用由宿主围栏统一拦截；需要 DSH ≥ 0.2.3（`engines.dsh`）。
 - **会随请求发送给模型的内容**：草稿正文；工作区感知开启且匹配到文件时，追加**匹配到的文件片段与其相对路径**（例如 `src/app.js` 的第 12–91 行），以及命令名（如 `goal`）和命令语义描述。不会发送整个工作区，也不会发送未匹配的文件。
 - **工作区感知默认关闭**：关闭时不读取任何文件，对文件系统零调用。打开后也只做只读访问（`fs.resolve` / `fs.contains` + `workspaceFiles.read/search`），不写入、不修改、不删除工作区里的任何文件。
 - 设置与模型选择只存在本机 `localStorage`。
