@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-12
+
+### 修复
+
+- **放宽 DSH 版本基线**：`engines.dsh` 从 `>=0.2.3` 改为 **`>=0.2.2-rc.5`**。`connection.requestRejection` 在 `0.2.2-rc.5` 已提供（实时 Inspect + 401/403 实测确认），旧声明会把当前可用的宿主误挡在安装/激活之外。
+- 新增 `docs/COMPATIBILITY.md`：记录支持范围（DSH 版本、Host/Client 服务依赖、降级行为、实测记录），并在 README / README.en / `docs/DETAIL.md` 的版本要求处链接。
+
+### 说明
+
+- 运行时逻辑无变化；`1.1.0` 起的能力、默认值与上限保持不变。
+
 ## [1.1.1] - 2026-12-12
 
 ### 修复

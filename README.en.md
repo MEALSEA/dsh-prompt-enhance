@@ -59,7 +59,7 @@ The plugin settings page, opened from the gear in the panel footer and also moun
 
 ## Requirements
 
-- DeepSeek Harness >= 0.2.3 (desktop or web) with the plugin system available; the host half needs the `webServer` and `connection` services.
+- DeepSeek Harness >= 0.2.2-rc.5 (desktop or web) with the plugin system available; the host half needs the `webServer` and `connection` services (see [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)).
 - Node.js 18+ to run the tests (ESM and built-in test scripts, no third-party packages).
 
 ## Install
@@ -145,7 +145,7 @@ Current assertion counts: `host` 140, `smoke` 271. The tests never touch a real 
 
 - The plugin collects and reports nothing; there is no telemetry.
 - Rewrite requests go only to the DSH host's same-origin route, and DSH performs them with the model you configured. Draft text never leaves the existing DSH path.
-- Both routes run `connection.requestRejection` first: cross-origin pages and unauthenticated calls are rejected (401/403), and the host fence stops DNS rebinding and cross-site calls. Requires DSH >= 0.2.3 (`engines.dsh`).
+- Both routes run `connection.requestRejection` first: cross-origin pages and unauthenticated calls are rejected (401/403), and the host fence stops DNS rebinding and cross-site calls. Requires DSH >= 0.2.2-rc.5 (`engines.dsh`; that release ships `connection.requestRejection`).
 - **What is sent to the model**: the draft body; when workspace awareness is on and files match, the **matching file snippets and their relative paths** (for example lines 12–91 of `src/app.js`), plus the command name (such as `goal`) and its description. Never the whole workspace, and never unmatched files.
 - **Workspace awareness is off by default**: while off it reads no files and makes zero filesystem calls. When on, access is read-only (`fs.resolve` / `fs.contains` + `workspaceFiles.read/search`); it never writes, modifies, or deletes anything in the workspace.
 - Settings and the model choice stay in local `localStorage`.

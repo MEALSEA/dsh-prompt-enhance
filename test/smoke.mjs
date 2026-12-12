@@ -14,6 +14,7 @@ const readJson = (p) => JSON.parse(readFileSync(p, 'utf8'))
 const pkg = readJson('package.json')
 assert(pkg.name === '@local/prompt-enhance', '包名')
 assert(pkg.type === 'module' && pkg.private === true, 'ESM + private')
+assert(pkg.engines.dsh === '>=0.2.2-rc.5', 'DSH 版本基线（connection.requestRejection 所在版本）')
 assert(pkg.main === undefined, '无 main（由 exports 决定入口）')
 assert(pkg.exports['.'] === './index.js', 'exports .')
 assert(pkg.exports['./client'] === './client.js', 'exports ./client')
@@ -23,7 +24,7 @@ assert(pkg.dsh.bundle.patch === './cordis.patch.yml', 'bundle patch')
 assert(pkg.dsh.client.platform === 'web', 'client platform')
 assert(pkg.dsh.client.immediately === true, 'client immediately')
 assert(JSON.stringify(pkg.dsh.client.inject) === JSON.stringify(['@deepseek-ai/dsh-client-ui-conversation']), 'client inject')
-for (const f of ['index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'locale/zh.json', 'locale/en.json', 'docs/DETAIL.md']) {
+for (const f of ['index.js', 'client.js', 'cordis.patch.yml', 'icon.svg', 'locale/zh.json', 'locale/en.json', 'docs/DETAIL.md', 'docs/COMPATIBILITY.md']) {
   assert(statSync(f).size > 0, '存在且非空：' + f)
 }
 assert(statSync('icon.svg').size <= 256 * 1024, 'icon ≤ 256 KiB')
